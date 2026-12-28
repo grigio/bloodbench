@@ -1,5 +1,7 @@
 # BloodBench
 
+![BloodBench](bloodbench.png)
+
 A browser benchmark whose heavy kernels are written in Blood and compiled to freestanding WebAssembly. It measures compute, RAM bandwidth, hashing, JSON decoding and WebGL shader throughput, including a raymarched Voronoi drops scene, then produces a shareable report card. Works on desktop and mobile. The working tree always builds as `current`, and optional git tags freeze older snapshots that stay runnable and comparable.
 
 No runtime dependencies: plain ES modules in source, one stylesheet, one wasm engine compiled by Blood. The built site is a self-contained folder that runs straight from `file://` or from any static web server.
