@@ -2,11 +2,13 @@
 // Build BloodBench.
 //
 // 1. Compiles the working tree (src/bench.blood) with Blood to dist/bloodbench.wasm and
-//    copies web/ into dist/ as the root app.
+//    copies web/ into dist/ as the "current" app (no git tag required).
 // 2. For every git tag matching v*, extracts the tagged snapshot with `git archive`,
 //    compiles its Blood engine with the same toolchain and publishes a self-contained
 //    app at dist/versions/<tag>/ (its own UI, wasm and version.json).
-// 3. Writes dist/versions.json, the manifest used by the Versions view and by every
+// 3. Bundles each app into a classic bundle.js with the wasm engine, version metadata
+//    and versions manifest embedded, so dist/index.html also runs straight from file://.
+// 4. Writes dist/versions.json, the manifest used by the Versions view and by every
 //    tagged app to link to sibling versions.
 //
 // Flags: --root-only (skip tag builds, useful for a quick local check).
@@ -20,11 +22,13 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { bundleWeb, prepareIndexHtml } from './bundle.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const WEB = path.join(ROOT, 'web');
 const TAG_RE = /^v[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-const EXCLUDE_WEB = new Set(['version.json', 'bloodbench.wasm']);
+const EXCLUDE_WEB = new Set(['version.json', 'bloodbench.wasm', 'bundle.js']);
 const ROOT_ONLY = process.argv.includes('--root-only');
 
 function log(msg) {
@@ -34,7 +38,7 @@ function log(msg) {
 function findBlood() {
   const homeBin = path.join(homedir(), '.blood', 'bin');
   const envPath = process.env.PATH || '';
-  const candidates = [process.env.BLOOD_BIN, path.join(homeBin, 'blood'), 'blood'].filter(Boolean);
+  const candidates = [process.env.BLOOD_BIN, 'blood', path.join(homeBin, 'blood')].filter(Boolean);
   for (const bin of candidates) {
     const res = spawnSync(bin, ['--version'], {
       encoding: 'utf8',
@@ -45,7 +49,7 @@ function findBlood() {
     const match = raw.match(/blood\s+([0-9][^\s]*)/i);
     return { bin, homeBin, raw, version: match ? match[1] : raw };
   }
-  throw new Error('blood CLI not found. Install it from https://github.com/anomalyco/blood or set BLOOD_BIN.');
+  throw new Error('blood CLI not found on PATH or in ~/.blood/bin. Install it from https://github.com/anomalyco/blood or set BLOOD_BIN.');
 }
 
 function gitOut(args, fallback = '') {
@@ -108,25 +112,27 @@ function extractTag(tag, dest) {
 function buildRoot(blood, work) {
   const buildTime = new Date().toISOString();
   copyWeb(WEB, work);
-  const wasm = compileWasm(blood, ROOT, path.join(work, 'bloodbench.wasm'));
+  const wasmPath = path.join(work, 'bloodbench.wasm');
+  const wasm = compileWasm(blood, ROOT, wasmPath);
 
   const commit = gitOut(['rev-parse', '--short=12', 'HEAD']);
   const commitFull = gitOut(['rev-parse', 'HEAD']);
   const commitDate = gitOut(['show', '-s', '--format=%cI', 'HEAD']);
   const exactTag = gitOut(['describe', '--tags', '--exact-match', '--match', 'v*', 'HEAD']);
   const dirty = gitOut(['status', '--porcelain']).length > 0;
-  const describe = gitOut(['describe', '--tags', '--always', '--dirty', '--match', 'v*', 'HEAD']) || 'dev';
+  const describe = gitOut(['describe', '--tags', '--always', '--dirty', '--match', 'v*'], 'untagged') || 'untagged';
   const cleanTag = exactTag && !dirty ? exactTag : '';
-  let tag = cleanTag || describe;
-  if (dirty && !/-dirty$/.test(tag)) tag += '-dirty';
-  if (!commit) tag = 'dev';
+  let gitRef = cleanTag || describe || 'untagged';
+  if (commit && dirty && !/-dirty$/.test(gitRef)) gitRef += '-dirty';
+  if (!commit) gitRef = 'untagged';
   const isDev = !cleanTag;
   const protocol = readProtocolVersion(WEB);
 
   const version = {
     schema: 1,
-    tag,
-    version: tag.replace(/^v/, ''),
+    tag: 'current',
+    version: 'current',
+    gitRef,
     commit: commit || '',
     commitFull: commitFull || '',
     commitDate: commitDate || '',
@@ -142,27 +148,32 @@ function buildRoot(blood, work) {
     builtBy: 'scripts/build.mjs',
   };
   writeFileSync(path.join(work, 'version.json'), `${JSON.stringify(version, null, 2)}\n`);
-  log(`  root   ${tag}${isDev ? ' (dev)' : ''} -> dist/ (wasm ${wasm.bytes.toLocaleString('en-US')} bytes, protocol v${protocol})`);
+  log(`  root   current (${gitRef}) -> dist/ (wasm ${wasm.bytes.toLocaleString('en-US')} bytes, protocol v${protocol})`);
   return {
-    tag,
-    version: version.version,
-    path: './',
-    protocol,
-    commit: version.commit,
-    commitDate: version.commitDate,
-    builtAt: buildTime,
-    bloodVersion: blood.version,
-    wasmBytes: wasm.bytes,
-    wasmSha256: wasm.sha256,
-    isDev,
-    dirty,
+    appDir: work,
+    version,
+    wasmPath,
+    entry: {
+      tag: 'current',
+      version: 'current',
+      gitRef,
+      path: './',
+      protocol,
+      commit: version.commit,
+      commitDate: version.commitDate,
+      builtAt: buildTime,
+      bloodVersion: blood.version,
+      wasmBytes: wasm.bytes,
+      wasmSha256: wasm.sha256,
+      isDev,
+      dirty,
+    },
   };
 }
 
 function buildTag(blood, tag, work) {
   const buildTime = new Date().toISOString();
   const snapshot = mkdtempSync(path.join(tmpdir(), 'bloodbench-tag-'));
-  const wasmTmp = mkdtempSync(path.join(tmpdir(), 'bloodbench-wasm-'));
   try {
     extractTag(tag, snapshot);
     for (const req of ['package.blood', 'src/bench.blood', 'web/index.html', 'web/js/protocol.js']) {
@@ -170,11 +181,11 @@ function buildTag(blood, tag, work) {
         throw new Error(`Tag ${tag} is missing ${req}`);
       }
     }
-    const wasm = compileWasm(blood, snapshot, path.join(wasmTmp, 'bloodbench.wasm'));
     const outDir = path.join(work, 'versions', tag);
     mkdirSync(outDir, { recursive: true });
     copyWeb(path.join(snapshot, 'web'), outDir);
-    writeFileSync(path.join(outDir, 'bloodbench.wasm'), readFileSync(path.join(wasmTmp, 'bloodbench.wasm')));
+    const wasmPath = path.join(outDir, 'bloodbench.wasm');
+    const wasm = compileWasm(blood, snapshot, wasmPath);
     const protocol = readProtocolVersion(path.join(snapshot, 'web'));
     const commit = gitOut(['rev-parse', '--short=12', `${tag}^{commit}`]);
     const commitFull = gitOut(['rev-parse', `${tag}^{commit}`]);
@@ -200,23 +211,41 @@ function buildTag(blood, tag, work) {
     writeFileSync(path.join(outDir, 'version.json'), `${JSON.stringify(version, null, 2)}\n`);
     log(`  tag    ${tag} -> dist/versions/${tag}/ (wasm ${wasm.bytes.toLocaleString('en-US')} bytes, protocol v${protocol})`);
     return {
-      tag,
-      version: version.version,
-      path: version.path,
-      protocol,
-      commit,
-      commitDate,
-      builtAt: buildTime,
-      bloodVersion: blood.version,
-      wasmBytes: wasm.bytes,
-      wasmSha256: wasm.sha256,
-      isDev: false,
-      dirty: false,
+      appDir: outDir,
+      version,
+      wasmPath,
+      entry: {
+        tag,
+        version: version.version,
+        path: version.path,
+        protocol,
+        commit,
+        commitDate,
+        builtAt: buildTime,
+        bloodVersion: blood.version,
+        wasmBytes: wasm.bytes,
+        wasmSha256: wasm.sha256,
+        isDev: false,
+        dirty: false,
+      },
     };
   } finally {
     rmSync(snapshot, { recursive: true, force: true });
-    rmSync(wasmTmp, { recursive: true, force: true });
   }
+}
+
+function finalizeApp(app, manifest) {
+  const wasmBytes = readFileSync(app.wasmPath);
+  const bundle = bundleWeb({
+    webDir: app.appDir,
+    wasmBytes,
+    version: app.version,
+    manifest,
+  });
+  writeFileSync(path.join(app.appDir, 'bundle.js'), bundle);
+  const indexPath = path.join(app.appDir, 'index.html');
+  const html = readFileSync(indexPath, 'utf8');
+  writeFileSync(indexPath, prepareIndexHtml(html));
 }
 
 function main() {
@@ -227,9 +256,9 @@ function main() {
 
   const work = mkdtempSync(path.join(ROOT, '.dist-tmp-'));
   try {
-    const rootEntry = buildRoot(blood, work);
+    const rootApp = buildRoot(blood, work);
 
-    let tagEntries = [];
+    const tagApps = [];
     if (!ROOT_ONLY) {
       const tags = gitOut(['tag', '--list', 'v*', '--sort=-v:refname'])
         .split('\n')
@@ -237,30 +266,32 @@ function main() {
         .filter((t) => t && TAG_RE.test(t));
       for (const tag of tags) {
         try {
-          tagEntries.push(buildTag(blood, tag, work));
+          tagApps.push(buildTag(blood, tag, work));
         } catch (err) {
           throw new Error(`Building tag ${tag} failed: ${err.message}`);
         }
       }
     }
 
-    // When HEAD is exactly a clean tag, the root build already represents that tag: keep
-    // the shelf entry list free of duplicates (the versions/<tag>/ copy still exists on disk).
-    const shelf = [rootEntry, ...tagEntries.filter((e) => !(e.tag === rootEntry.tag && !rootEntry.isDev))];
+    // Current is always first and always exists, even without any git tag. Tagged snapshots
+    // follow in version order. latest points at the newest tag, or current when untagged.
+    const apps = [rootApp, ...tagApps];
     const manifest = {
       schema: 1,
       generatedAt: new Date().toISOString(),
-      latest: rootEntry.tag,
-      current: { tag: rootEntry.tag, path: rootEntry.path, protocol: rootEntry.protocol },
-      versions: shelf,
+      latest: tagApps.length ? tagApps[0].entry.tag : 'current',
+      current: { tag: 'current', path: './', protocol: rootApp.entry.protocol },
+      versions: apps.map((app) => app.entry),
     };
+
+    for (const app of apps) finalizeApp(app, manifest);
     writeFileSync(path.join(work, 'versions.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     writeFileSync(path.join(work, '.nojekyll'), '');
     chmodSync(work, 0o755);
 
     rmSync(DIST, { recursive: true, force: true });
     renameSync(work, DIST);
-    log(`  shelf  ${shelf.length} version${shelf.length === 1 ? '' : 's'} in versions.json (${tagEntries.length} tagged snapshot${tagEntries.length === 1 ? '' : 's'} built)`);
+    log(`  shelf  ${manifest.versions.length} version${manifest.versions.length === 1 ? '' : 's'} in versions.json (current + ${tagApps.length} tagged snapshot${tagApps.length === 1 ? '' : 's'})`);
     log(`  done   ${((Date.now() - started) / 1000).toFixed(1)}s -> ${path.relative(process.cwd(), DIST) || 'dist'}`);
   } catch (err) {
     rmSync(work, { recursive: true, force: true });

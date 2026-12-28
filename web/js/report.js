@@ -36,7 +36,7 @@ export function metaItems(run) {
   const d = run.device || {};
   const v = run.version || {};
   return [
-    ['Benchmark version', v.tag || 'dev'],
+    ['Benchmark version', v.tag || 'current'],
     ['Protocol', `v${runProtocol(run)}`],
     ['Blood compiler', v.bloodVersion || 'unknown'],
     ['Engine wasm', `${formatBytes(v.wasmBytes)}${v.wasmSha256 ? ` / ${String(v.wasmSha256).slice(0, 10)}` : ''}`],
@@ -159,7 +159,7 @@ export function reportCardHtml(run) {
         </div>
       </div>
       <div class="rc-badges">
-        <span class="badge badge-version">${escapeHtml(v.tag || 'dev')}</span>
+        <span class="badge badge-version">${escapeHtml(v.tag || 'current')}</span>
         <span class="badge">protocol v${escapeHtml(view.protocol)}</span>
         <span class="badge badge-blood">blood ${escapeHtml(v.bloodVersion || '?')}</span>
       </div>
@@ -306,7 +306,7 @@ export function renderReportCardCanvas(run) {
   ctx.fillText('R E P O R T   C A R D', M + 50, yHead + 38);
 
   // Badges on the right.
-  const badges = [v.tag || 'dev', `protocol v${view.protocol}`, `blood ${v.bloodVersion || '?'}`];
+  const badges = [v.tag || 'current', `protocol v${view.protocol}`, `blood ${v.bloodVersion || '?'}`];
   ctx.font = `700 15px ${mono}`;
   let bx = W - M;
   for (let i = badges.length - 1; i >= 0; i--) {
@@ -473,7 +473,7 @@ export function renderReportCardCanvas(run) {
 
 export function downloadReportCardPNG(run) {
   const canvas = renderReportCardCanvas(run);
-  const tag = run.version?.tag || 'dev';
+  const tag = run.version?.tag || 'current';
   const filename = `bloodbench-${tag}-${Math.round(resolveScoring(run).score)}-${String(run.timestamp || '').slice(0, 10)}.png`;
   const save = (url) => {
     const a = document.createElement('a');

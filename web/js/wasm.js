@@ -60,10 +60,35 @@ export function buildJsonFixture(limit = FIXTURE.jsonLimit) {
   return out;
 }
 
-export async function loadWasmEngine(wasmUrl) {
-  const res = await fetch(wasmUrl, { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`Could not load ${wasmUrl}: HTTP ${res.status}`);
-  const bytes = await res.arrayBuffer();
+function base64ToBytes(base64) {
+  if (typeof atob === 'function') {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+  throw new Error('Base64 decoding is not available in this environment');
+}
+
+/**
+ * Load the Blood wasm engine from a URL (dev/HTTP mode) or embedded data.
+ * Embedded sources: { base64, label } or an ArrayBuffer / typed array.
+ */
+export async function loadWasmEngine(source) {
+  let bytes;
+  if (typeof source === 'string') {
+    const res = await fetch(source, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`Could not load ${source}: HTTP ${res.status}`);
+    bytes = await res.arrayBuffer();
+  } else if (source && typeof source.base64 === 'string') {
+    bytes = base64ToBytes(source.base64);
+  } else if (source instanceof ArrayBuffer) {
+    bytes = source;
+  } else if (ArrayBuffer.isView(source)) {
+    bytes = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
+  } else {
+    throw new Error('Unsupported wasm engine source');
+  }
   const mod = await WebAssembly.compile(bytes);
   const imports = WebAssembly.Module.imports(mod);
   if (imports.length) {
@@ -78,7 +103,7 @@ export async function loadWasmEngine(wasmUrl) {
     'bb_mem_read', 'bb_mem_write', 'bb_mem_copy', 'bb_mem_random',
   ];
   for (const name of required) {
-    if (!(name in ex)) throw new Error(`bloodbench.wasm is missing export ${name}`);
+    if (!(name in ex)) throw new Error(`The wasm engine is missing export ${name}`);
   }
 
   const alloc = (size) => {

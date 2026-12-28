@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Browser benchmark with a Blood-compiled WebAssembly engine, versioned by git tag.",
+  "description": "Browser benchmark with a Blood-compiled WebAssembly engine, current build and tagged snapshots, runnable offline.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "serve": "node scripts/serve.mjs",

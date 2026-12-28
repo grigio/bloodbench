@@ -358,39 +358,54 @@ function collectDevice() {
 // Version metadata + engine
 // ---------------------------------------------------------------------------
 
+function embeddedRuntime() {
+  const runtime = globalThis.__BLOODBENCH__;
+  return runtime && typeof runtime === 'object' ? runtime : null;
+}
+
 async function loadVersionMeta() {
+  const runtime = embeddedRuntime();
   let v = null;
-  try {
-    const res = await fetch(VERSION_URL, { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === 'object') v = data;
+  if (runtime && runtime.version && typeof runtime.version === 'object') {
+    v = runtime.version;
+  } else {
+    try {
+      const res = await fetch(VERSION_URL, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === 'object') v = data;
+      }
+    } catch {
+      // dev server without version.json
     }
-  } catch {
-    // dev server without version.json
   }
   if (!v) {
     v = {
-      tag: 'dev', version: 'dev', protocol: PROTOCOL_VERSION, bloodVersion: 'unknown',
+      tag: 'current', version: 'current', protocol: PROTOCOL_VERSION, bloodVersion: 'unknown',
       siteRoot: './', path: './', isDev: true,
     };
   }
   state.version = v;
-  const tag = v.tag || 'dev';
+  const tag = v.tag || 'current';
   els.versionPill.textContent = tag;
-  els.versionPill.title = `Benchmark version ${tag}${v.commit ? ` / commit ${String(v.commit).slice(0, 12)}` : ''}${v.builtAt ? ` / built ${formatDate(v.builtAt)}` : ''}`;
+  const ref = v.gitRef && v.gitRef !== tag ? ` / ref ${v.gitRef}` : '';
+  els.versionPill.title = `Benchmark version ${tag}${ref}${v.commit ? ` / commit ${String(v.commit).slice(0, 12)}` : ''}${v.builtAt ? ` / built ${formatDate(v.builtAt)}` : ''}`;
   els.footVersion.textContent = `${tag} / protocol v${PROTOCOL_VERSION}`;
   document.title = `BloodBench ${tag} - browser benchmark in Blood`;
 
-  const base = v.siteRoot || './';
-  try {
-    const res = await fetch(new URL(`${base}versions.json`, location.href), { cache: 'no-store' });
-    if (res.ok) {
-      const m = await res.json();
-      if (m && Array.isArray(m.versions)) state.manifest = m;
+  if (runtime && runtime.manifest && Array.isArray(runtime.manifest.versions)) {
+    state.manifest = runtime.manifest;
+  } else {
+    const base = v.siteRoot || './';
+    try {
+      const res = await fetch(new URL(`${base}versions.json`, location.href), { cache: 'no-store' });
+      if (res.ok) {
+        const m = await res.json();
+        if (m && Array.isArray(m.versions)) state.manifest = m;
+      }
+    } catch {
+      // no manifest yet
     }
-  } catch {
-    // no manifest yet
   }
   renderVersions();
 }
@@ -401,7 +416,11 @@ function loadEngine() {
   setRunButton('loading');
   const p = (async () => {
     try {
-      const engine = await loadWasmEngine(WASM_URL);
+      const runtime = embeddedRuntime();
+      const source = runtime && runtime.wasmBase64
+        ? { base64: runtime.wasmBase64 }
+        : WASM_URL;
+      const engine = await loadWasmEngine(source);
       state.engine = engine;
       setRunButton('idle');
       updateGpuNote();
@@ -490,8 +509,9 @@ function versionSnapshot() {
   const v = state.version || {};
   const meta = state.engine?.meta || {};
   return {
-    tag: v.tag || 'dev',
-    version: v.version || v.tag || 'dev',
+    tag: v.tag || 'current',
+    version: v.version || v.tag || 'current',
+    gitRef: v.gitRef || '',
     commit: v.commit || '',
     commitDate: v.commitDate || '',
     builtAt: v.builtAt || '',
@@ -779,7 +799,7 @@ function updateHistoryBadge() {
 }
 
 function runOptionLabel(run, index) {
-  const tag = run.version?.tag || 'dev';
+  const tag = run.version?.tag || 'current';
   const score = resolveScoring(run).score;
   const plat = `${run.device?.platform || '?'}${run.device?.mobile ? ' mobile' : ''}`;
   return `#${state.runs.length - index} / ${tag} / ${formatScore(score)} pts / ${plat} / ${formatDate(run.timestamp, false)}`;
@@ -922,7 +942,7 @@ function renderCompare() {
   els.compareBody.innerHTML = `
     <div class="compare-summary">
       <div class="compare-side">
-        <div class="compare-side-label">Baseline <span class="badge badge-version">${escapeHtml(base.version?.tag || 'dev')}</span></div>
+        <div class="compare-side-label">Baseline <span class="badge badge-version">${escapeHtml(base.version?.tag || 'current')}</span></div>
         <div class="compare-side-score">${formatScore(bSc.score)}</div>
         <div class="compare-side-meta">${escapeHtml(bSc.tier?.name || '')} / ${escapeHtml(formatDate(base.timestamp))}</div>
       </div>
@@ -931,7 +951,7 @@ function renderCompare() {
         <span class="compare-delta ${deltaCls}">${deltaText}</span>
       </div>
       <div class="compare-side">
-        <div class="compare-side-label">Candidate <span class="badge badge-version">${escapeHtml(cand.version?.tag || 'dev')}</span></div>
+        <div class="compare-side-label">Candidate <span class="badge badge-version">${escapeHtml(cand.version?.tag || 'current')}</span></div>
         <div class="compare-side-score">${formatScore(cSc.score)}</div>
         <div class="compare-side-meta">${escapeHtml(cSc.tier?.name || '')} / ${escapeHtml(formatDate(cand.timestamp))}</div>
       </div>
@@ -968,7 +988,7 @@ function renderHistoryList() {
     return `<article class="run-card" data-id="${escapeHtml(run.id)}">
       <div class="run-main">
         <div class="run-top">
-          <span class="badge badge-version">${escapeHtml(run.version?.tag || 'dev')}</span>
+          <span class="badge badge-version">${escapeHtml(run.version?.tag || 'current')}</span>
           <span class="run-date">${escapeHtml(formatDate(run.timestamp))}</span>
           ${run.imported ? '<span class="run-imported">imported</span>' : ''}
         </div>
@@ -1083,36 +1103,40 @@ function renderVersions() {
   if (!els.versionsList) return;
   const siteRoot = state.version?.siteRoot || './';
   const currentPath = state.version?.path || './';
-  const currentTag = state.version?.tag || 'dev';
+  const currentTag = state.version?.tag || 'current';
   const curProtocol = PROTOCOL_VERSION;
   const hasManifest = Array.isArray(state.manifest?.versions) && state.manifest.versions.length > 0;
-  let entries = hasManifest ? state.manifest.versions : [{
+  const entries = hasManifest ? state.manifest.versions : [{
     tag: currentTag,
     path: currentPath,
     protocol: state.version?.protocol ?? PROTOCOL_VERSION,
     bloodVersion: state.version?.bloodVersion || 'unknown',
     builtAt: state.version?.builtAt || '',
     commit: state.version?.commit || '',
+    gitRef: state.version?.gitRef || '',
     wasmBytes: state.version?.wasmBytes || 0,
     wasmSha256: state.version?.wasmSha256 || '',
     isDev: state.version?.isDev,
     current: true,
   }];
   const latestTag = state.manifest?.latest || entries[0]?.tag;
+  const isFile = location.protocol === 'file:';
 
   const cards = entries.map((entry) => {
     const entryPath = entry.path || './';
-    const isCurrent = entry.tag === currentTag && (entryPath === currentPath || entryPath === './');
-    const href = `${siteRoot}${entryPath}`;
+    const isCurrent = entry.current || (entry.tag === currentTag && (entryPath === currentPath || entryPath === './'));
+    let href = `${siteRoot}${entryPath}`;
+    if (isFile && href.endsWith('/')) href += 'index.html';
     const proto = entry.protocol ?? '?';
     const protoDiff = Number(entry.protocol) !== curProtocol;
     const sha = entry.wasmSha256 ? String(entry.wasmSha256) : '';
     const engine = entry.wasmBytes
       ? `${formatBytes(entry.wasmBytes)}${sha ? ` / ${sha.slice(0, 8)}` : ''}`
       : 'n/a';
+    const ref = entry.gitRef && entry.gitRef !== entry.tag ? String(entry.gitRef) : '';
     return `<article class="version-card${isCurrent ? ' is-current' : ''}">
       <header class="version-head">
-        <div class="version-tag">${escapeHtml(entry.tag || 'dev')}${entry.tag === latestTag ? '<span class="version-latest">latest</span>' : ''}</div>
+        <div class="version-tag">${escapeHtml(entry.tag || 'current')}${entry.tag === latestTag ? '<span class="version-latest">latest</span>' : ''}</div>
         ${isCurrent ? '<span class="version-current">current</span>' : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(href)}">Open</a>`}
       </header>
       <div class="version-badges">
@@ -1122,6 +1146,7 @@ function renderVersions() {
       </div>
       <div class="version-meta">
         <span>Built</span><span>${escapeHtml(entry.builtAt ? formatDate(entry.builtAt) : 'unknown')}</span>
+        <span>Source</span><span title="${escapeHtml(entry.gitRef || '')}">${escapeHtml(ref || 'tagged snapshot')}</span>
         <span>Commit</span><span title="${escapeHtml(entry.commit || '')}">${escapeHtml(entry.commit ? String(entry.commit).slice(0, 10) : 'n/a')}</span>
         <span>Engine</span><span title="${escapeHtml(sha)}">${escapeHtml(engine)}</span>
       </div>
@@ -1162,7 +1187,11 @@ function showTab(name, push) {
     const wantHash = name === 'bench' ? '' : `#${name}`;
     if (location.hash !== wantHash) {
       const url = `${location.pathname}${location.search}${wantHash}`;
-      history.pushState({ tab: name }, '', url);
+      try {
+        history.pushState({ tab: name }, '', url);
+      } catch {
+        if (wantHash) location.hash = wantHash.slice(1);
+      }
     }
   }
   if (name === 'history') renderHistory();

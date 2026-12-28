@@ -1,8 +1,8 @@
 # BloodBench
 
-A browser benchmark whose heavy kernels are written in Blood and compiled to freestanding WebAssembly. It measures compute, RAM bandwidth, hashing, JSON decoding and WebGL shader throughput, then produces a shareable report card. Works on desktop and mobile. Every piece of benchmark logic is versioned by git tag so old releases stay runnable and comparable.
+A browser benchmark whose heavy kernels are written in Blood and compiled to freestanding WebAssembly. It measures compute, RAM bandwidth, hashing, JSON decoding and WebGL shader throughput, then produces a shareable report card. Works on desktop and mobile. The working tree always builds as `current`, and optional git tags freeze older snapshots that stay runnable and comparable.
 
-No runtime dependencies: plain ES modules, one stylesheet, one wasm engine compiled by Blood.
+No runtime dependencies: plain ES modules in source, one stylesheet, one wasm engine compiled by Blood. The built site is a self-contained folder that runs straight from `file://` or from any static web server.
 
 ## What it measures
 
@@ -39,49 +39,48 @@ After a run finishes, a report modal shows:
 
 From the modal you can download the report card as a PNG (1200px wide, drawn with Canvas2D) and copy the full run JSON. The History tab keeps runs in `localStorage`, renders a side-by-side comparison table with deltas, warns about protocol or platform mismatches, and supports export/import JSON and clearing history.
 
-Every git tag matching `v*` is built into its own self-contained app under `dist/versions/<tag>/`. The versions list links between them. Because all versions share the same origin they share local history, so a run from an older tag shows up in the current app for comparison.
+The root build is always labeled `current`, so you get a runnable, comparable build without creating a git tag. Its `version.json` also records a `gitRef` (`v1.0.0`, `v1.0.0-dirty`, a describe string or `untagged`) for traceability. Every git tag matching `v*` is built into its own self-contained snapshot under `dist/versions/<tag>/`. The Versions view links between current and every tagged snapshot. Over HTTP all versions share local history through the same origin; from `file://` browsers that allow `localStorage` on file pages also share runs between `dist/index.html` and `dist/versions/<tag>/index.html`. If a browser restricts local storage for local files, Export/Import JSON transfers runs between them.
 
 ## Quick start
 
 Requirements:
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.25 or newer, with `clang` and `wasm-ld` available. Installed at `~/.blood/bin/blood` by the official installer.
+- [Blood](https://github.com/anomalyco/blood) 0.0.25 or newer on `PATH`, with `clang` and `wasm-ld` available. `scripts/build.mjs` also checks `~/.blood/bin/blood` as a fallback and honors `BLOOD_BIN`.
 - Node.js 20 or newer.
 
 ```sh
+# Install Blood once if it is not installed yet:
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh &&
   sh install.sh
-export PATH="$HOME/.blood/bin:$PATH"
 
 npm test          # build dist/ and run the engine smoke tests
-npm run serve     # serve dist/ at http://127.0.0.1:4173
+npm run serve     # optional: serve dist/ at http://127.0.0.1:4173
 ```
+
+You do not need a web server to use the benchmark: open `dist/index.html` directly in a browser (double-click it, or `xdg-open dist/index.html`). The build writes a classic `bundle.js` with the wasm engine, version metadata and version manifest embedded, so there are no module or fetch restrictions from `file://`. Tagged snapshots under `dist/versions/<tag>/` work the same way.
 
 Useful scripts:
 
 ```sh
 node scripts/build.mjs --root-only   # build only the current working tree into dist/
-node scripts/build.mjs               # build the working tree plus every v* git tag
-node scripts/serve.mjs --port 4174   # static server with correct wasm MIME and no-cache headers
-node tests/smoke.mjs                 # engine and scoring smoke tests
+node scripts/build.mjs               # build current plus every v* git tag snapshot
+node scripts/serve.mjs --port 4174   # optional static server with wasm MIME and no-cache headers
+node tests/smoke.mjs                 # engine, scoring and bundle smoke tests
 node tests/smoke.mjs --perf          # also print rough throughput numbers
 ```
 
-`scripts/build.mjs` finds Blood on `PATH`, then `~/.blood/bin/blood`, or uses `BLOOD_BIN` when set.
-
-## Releasing a new benchmark version
+## Builds and releases
 
 1. Make changes to the engine, protocol or UI. Bump `PROTOCOL_VERSION` in `web/js/protocol.js` if scores are no longer comparable.
-2. Commit the changes.
-3. Tag the release: `git tag v1.1.0`.
-4. Run `node scripts/build.mjs`. This builds:
-   - `dist/` from the current working tree, with `dist/version.json`, `dist/bloodbench.wasm` and a copy of `web/`,
+2. Run `node scripts/build.mjs`. This builds:
+   - `dist/` from the current working tree, labeled `current`, with `dist/bundle.js`, `dist/version.json`, `dist/bloodbench.wasm` and the web assets,
    - `dist/versions/<tag>/` for every `v*` tag, extracted with `git archive` and compiled from its own `src/bench.blood`,
-   - `dist/versions.json`, the manifest consumed by the Versions view,
+   - `dist/versions.json`, the manifest consumed by the Versions view and embedded in each bundle,
    - `dist/.nojekyll` for GitHub Pages.
-5. Run `node scripts/serve.mjs` and verify, or push the tag to trigger CI.
+3. Open `dist/index.html` directly or run `node scripts/serve.mjs` to verify.
+4. Optionally freeze a release snapshot: commit, `git tag v1.1.0`, then run `node scripts/build.mjs` again to publish the tagged copy. Push tags to trigger CI.
 
-The root build is tagged automatically: an exact clean tag on `HEAD` becomes that tag, otherwise it becomes a `git describe` string or `dev`, and the root `version.json` records `isDev: true`. A dirty working tree appears as `<tag>-dirty`.
+`current` is always first in the shelf and does not require a tag. When no tags exist, `latest` points at `current`; otherwise `latest` points at the newest tagged snapshot. Tagged snapshots are built from their own archived source, so changing the current tree never rewrites an old tag. Old snapshots that predate the offline bundle still run from `file://` because the generated bundle serves their `fetch()` calls from embedded data.
 
 ## CI and deployment
 
@@ -103,13 +102,14 @@ web/js/report.js         Report card DOM + Canvas2D PNG renderer
 web/js/storage.js        localStorage run history, export/import
 web/js/app.js            Boot, run orchestration, history, compare, versions, modal
 scripts/build.mjs        Builds current tree and all tagged versions into dist/
+scripts/bundle.mjs       Zero-dependency ES module bundler + embedded wasm/runtime
 scripts/serve.mjs        Dependency-free static server for dist/
 tests/smoke.mjs          Node smoke tests against the compiled wasm and protocol
 .github/workflows/pages.yml  CI build and GitHub Pages deploy
 ```
 
-The engine exports `memory`, `blood_alloc`, `blood_free` and `bb_*` kernels. The smoke tests verify zero wasm imports, required exports, kernel determinism, BLAKE3 against the official empty-input vector, SHA-256 against `node:crypto`, JSON fixture checksum `0xae22fe37c14a30b3` plus rejection cases, memory kernel correctness, and scoring math.
+The engine exports `memory`, `blood_alloc`, `blood_free` and `bb_*` kernels. The smoke tests verify zero wasm imports, required exports, kernel determinism, BLAKE3 against the official empty-input vector, SHA-256 against `node:crypto`, JSON fixture checksum `0xae22fe37c14a30b3` plus rejection cases, memory kernel correctness, scoring math, and that `dist/bundle.js` parses as a classic script with the exact compiled wasm embedded.
 
 ## Privacy
 
-Everything runs locally in the browser. Results stay in `localStorage` until you export or clear them. No analytics, no network requests beyond loading the site's own files.
+Everything runs locally in the browser. Results stay in `localStorage` until you export or clear them. No analytics, no network requests beyond loading the site's own files; when opened from `dist/index.html` there are no network requests at all.

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 import {
   PROTOCOL_VERSION, TESTS, AREAS, scoreResults, buildScoring, resolveScoring,
@@ -257,6 +258,24 @@ await test('scoring: reference values score 1000, snapshots are stable', () => {
   assert.ok(legacy.score > 0);
   assert.equal(legacy.complete, false);
 });
+
+if (!WASM_ARG && existsSync(path.join(ROOT, 'dist', 'bundle.js'))) {
+  await test('standalone bundle is a classic script with the compiled wasm embedded', () => {
+    const bundle = readFileSync(path.join(ROOT, 'dist', 'bundle.js'), 'utf8');
+    new vm.Script(bundle, { filename: 'dist/bundle.js' });
+    const match = bundle.match(/"wasmBase64":"([A-Za-z0-9+/=]+)"/);
+    assert.ok(match, 'bundle must embed wasmBase64');
+    assert.ok(Buffer.from(match[1], 'base64').equals(wasmBytes), 'embedded wasm must match compiled wasm');
+    assert.match(bundle, /globalThis\.__BLOODBENCH__ = runtime/);
+    assert.match(bundle, /"manifest":\{"schema":1/);
+    const html = readFileSync(path.join(ROOT, 'dist', 'index.html'), 'utf8');
+    assert.match(html, /<script src="\.\/bundle\.js" defer><\/script>/);
+    assert.ok(!/type="module"/.test(html), 'index.html must not require module scripts');
+    const manifest = JSON.parse(readFileSync(path.join(ROOT, 'dist', 'versions.json'), 'utf8'));
+    assert.equal(manifest.versions[0].tag, 'current');
+    assert.equal(manifest.current.tag, 'current');
+  });
+}
 
 if (WANT_PERF) {
   const MB = 1024 * 1024;

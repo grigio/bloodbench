@@ -79,7 +79,7 @@
 
       <section class="note-strip">
         <div class="note-icon" aria-hidden="true">i</div>
-        <p>Scores are normalized so <strong>1000 = protocol reference</strong> for each test. Every run is tagged with the benchmark git version and stored in local history, so older tagged versions stay available for comparison.</p>
+        <p>Scores are normalized so <strong>1000 = protocol reference</strong> for each test. Every run is tagged with the benchmark version and stored in local history, so the current build and older tagged versions stay available for comparison. Open <code>dist/index.html</code> straight from disk when you do not want to run a server.</p>
       </section>
     </section>
 
@@ -128,19 +128,21 @@
     <section id="view-versions" class="view">
       <div class="section-head">
         <div>
-          <div class="eyebrow">GIT-TAGGED RELEASES</div>
+          <div class="eyebrow">CURRENT BUILD / TAGGED RELEASES</div>
           <h2>Versions</h2>
         </div>
       </div>
-      <p class="section-lede">Every git tag is built into its own self-contained app under <code>versions/&lt;tag&gt;/</code>. Open an older tag, run it, and its results land in the same local history for side-by-side comparison. New release? Tag the repo, push tags, and CI rebuilds the whole version shelf.</p>
+      <p class="section-lede"><strong>current</strong> is always built from the working tree at the site root, no git tag required. Every git tag is also built into its own self-contained app under <code>versions/&lt;tag&gt;/</code>. Open an older tag, run it, and its results share local history for side-by-side comparison. Each build is self-contained and runs straight from disk, no web server needed.</p>
       <div id="versionsList" class="versions-list"></div>
       <div class="version-howto">
-        <h3>Release a new benchmark version</h3>
-        <pre><code>git tag v1.1.0
-git push --tags
-node scripts/build.mjs      # builds HEAD and every v* tag into dist/
-node scripts/serve.mjs      # serve dist/ at http://localhost:4173</code></pre>
-        <p>Each tag gets its own <code>version.json</code>, <code>bloodbench.wasm</code> and UI snapshot. Bump <code>PROTOCOL_VERSION</code> in <code>web/js/protocol.js</code> whenever fixtures, references or weights change.</p>
+        <h3>Build current or freeze a version</h3>
+        <pre><code>node scripts/build.mjs      # current build + every v* tag snapshot into dist/
+node scripts/serve.mjs      # optional: serve dist/ at http://localhost:4173
+open dist/index.html        # or open the file directly, no server needed
+
+git tag v1.1.0              # optional: freeze a tagged snapshot, then rebuild
+node scripts/build.mjs</code></pre>
+        <p>Each tagged snapshot gets its own <code>version.json</code>, <code>bloodbench.wasm</code>, UI and embedded bundle. Bump <code>PROTOCOL_VERSION</code> in <code>web/js/protocol.js</code> whenever fixtures, references or weights change.</p>
       </div>
     </section>
   </main>
@@ -171,6 +173,6 @@ node scripts/serve.mjs      # serve dist/ at http://localhost:4173</code></pre>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script src="./bundle.js" defer></script>
 </body>
 </html>
