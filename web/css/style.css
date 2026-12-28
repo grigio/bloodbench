@@ -1744,6 +1744,12 @@ main {
   color: #ffd98a;
 }
 
+.badge-warn {
+  border-color: rgba(217, 160, 74, 0.55);
+  background: rgba(217, 160, 74, 0.16);
+  color: #ffd08a;
+}
+
 /* Versions view */
 
 .versions-list {
@@ -2127,6 +2133,7 @@ main {
 .rc-tier-name.rc-tier-arterial { color: #ffc53d; }
 .rc-tier-name.rc-tier-capillary { color: #ff9fb8; }
 .rc-tier-name.rc-tier-venous { color: #c7b2d6; }
+.rc-tier-name.rc-tier-incomplete { color: #d9a04a; }
 
 .rc-tier-blurb {
   margin-top: 6px;

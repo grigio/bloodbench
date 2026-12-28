@@ -21,10 +21,10 @@
       </span>
       <span class="brand-name">BLOOD<span>BENCH</span></span>
     </a>
-    <nav class="tabs" aria-label="Sections">
-      <button class="tab is-active" data-tab="bench" type="button">Benchmark</button>
-      <button class="tab" data-tab="history" type="button">History <span class="tab-count" id="histCount" hidden>0</span></button>
-      <button class="tab" data-tab="versions" type="button">Versions</button>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab is-active" data-tab="bench" id="tab-bench" role="tab" aria-selected="true" aria-controls="view-bench" type="button">Benchmark</button>
+      <button class="tab" data-tab="history" id="tab-history" role="tab" aria-selected="false" aria-controls="view-history" type="button">History <span class="tab-count" id="histCount" hidden>0</span></button>
+      <button class="tab" data-tab="versions" id="tab-versions" role="tab" aria-selected="false" aria-controls="view-versions" type="button">Versions</button>
     </nav>
     <div class="top-right">
       <span class="version-pill" id="versionPill">loading</span>
@@ -33,14 +33,14 @@
 
   <main>
     <!-- Benchmark view -->
-    <section id="view-bench" class="view is-active">
+    <section id="view-bench" class="view is-active" role="tabpanel" aria-labelledby="tab-bench">
       <div id="engineBanner" class="engine-banner" hidden></div>
 
       <section class="hero">
         <div class="hero-copy">
           <div class="eyebrow">BROWSER BENCHMARK / BLOOD WASM ENGINE</div>
           <h1>Pulse of your <span class="ink">machine.</span></h1>
-          <p class="lede">Blood-compiled WebAssembly kernels, RAM bandwidth, hashing, JSON parsing and a live WebGL shader. One run, one report card, desktop and mobile.</p>
+          <p class="lede">Blood-compiled WebAssembly kernels, RAM bandwidth, hashing, JSON parsing and live WebGL shaders including exploding 3D Voronoi drops. One run, one report card, desktop and mobile.</p>
           <div class="hero-actions">
             <button id="runBtn" class="btn btn-primary btn-run" type="button">
               <span class="btn-run-icon" id="runIcon">&#9654;</span>
@@ -84,7 +84,7 @@
     </section>
 
     <!-- History view -->
-    <section id="view-history" class="view">
+    <section id="view-history" class="view" role="tabpanel" aria-labelledby="tab-history">
       <div class="section-head">
         <div>
           <div class="eyebrow">LOCAL HISTORY</div>
@@ -125,7 +125,7 @@
     </section>
 
     <!-- Versions view -->
-    <section id="view-versions" class="view">
+    <section id="view-versions" class="view" role="tabpanel" aria-labelledby="tab-versions">
       <div class="section-head">
         <div>
           <div class="eyebrow">CURRENT BUILD / TAGGED RELEASES</div>

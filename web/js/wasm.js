@@ -211,6 +211,7 @@ export async function runWasmTests(engine, hooks = {}, opts = {}) {
       checkAbort(signal);
     } while (performance.now() - warmStart < warmupMs);
 
+    const expected = checksum;
     const workPerCall = workOf(iters, returned);
     const rates = [];
     for (let sample = 0; sample < numSamples; sample++) {
@@ -222,6 +223,7 @@ export async function runWasmTests(engine, hooks = {}, opts = {}) {
       let elapsed = 0;
       do {
         checksum = u64(makeCall(iters));
+        if (checksum !== expected) throw new Error(`${key}: checksum changed during run`);
         work += workOf(iters, checksum);
         calls += 1;
         elapsed = performance.now() - t0;
@@ -229,7 +231,7 @@ export async function runWasmTests(engine, hooks = {}, opts = {}) {
       } while (elapsed < sampleMs && calls < 100000);
       const rate = work / (elapsed / 1000);
       rates.push(rate);
-      if (hooks.onSample) hooks.onSample(key, rate, sample);
+      if (hooks.onSample) hooks.onSample(key, rate, sample, numSamples);
     }
     const result = {
       key,
@@ -275,7 +277,7 @@ export async function runWasmTests(engine, hooks = {}, opts = {}) {
       } while (elapsed < sampleMs && calls < 100000);
       const rate = (work * calls) / (elapsed / 1000);
       rates.push(rate);
-      if (hooks.onSample) hooks.onSample(key, rate, sample);
+      if (hooks.onSample) hooks.onSample(key, rate, sample, numSamples);
     }
     const result = {
       key,

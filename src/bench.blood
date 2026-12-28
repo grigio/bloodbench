@@ -219,6 +219,8 @@ pub fn bb_mem_read(data: [u8]) -> u64 {
     let a3 = std.simd.u32x4.splat(0u32)
     let at: u64 = 0
     let n: u64 = data.len
+    if n < 64u64 { return REJECTED }
+    if (n & 63u64) != 0u64 { return REJECTED }
     while at < n {
         a0 = std.simd.u32x4.wrapping_add(a0, std.simd.u32x4.load(data, at))
         a1 = std.simd.u32x4.wrapping_add(a1, std.simd.u32x4.load(data, at + 16u64))
@@ -245,6 +247,8 @@ pub fn bb_mem_write(mut data: [u8], seed: u64) -> u64 {
     let v3 = std.simd.u32x4.splat(((w >> 17u64) & 0xffffffffu64).to_u32())
     let at: u64 = 0
     let n: u64 = data.len
+    if n < 64u64 { return REJECTED }
+    if (n & 63u64) != 0u64 { return REJECTED }
     while at < n {
         std.simd.u32x4.store(v0, mut data, at)
         std.simd.u32x4.store(v1, mut data, at + 16u64)
@@ -262,6 +266,9 @@ pub fn bb_mem_write(mut data: [u8], seed: u64) -> u64 {
 pub fn bb_mem_copy(src: [u8], mut dst: [u8]) -> u64 {
     let at: u64 = 0
     let n: u64 = src.len
+    if n < 64u64 { return REJECTED }
+    if (n & 63u64) != 0u64 { return REJECTED }
+    if dst.len < n { return REJECTED }
     while at < n {
         let v0 = std.simd.u8x16.load(src, at)
         let v1 = std.simd.u8x16.load(src, at + 16u64)
@@ -282,7 +289,10 @@ pub fn bb_mem_copy(src: [u8], mut dst: [u8]) -> u64 {
 @export("bb_mem_random")
 @overflow(wrap)
 pub fn bb_mem_random(data: [u8], seed: u64, iters: u64) -> u64 {
-    let words_mask: u64 = (data.len >> 3u64) - 1u64
+    let n: u64 = data.len
+    if n < 8u64 { return REJECTED }
+    if (n & (n - 1u64)) != 0u64 { return REJECTED }
+    let words_mask: u64 = (n >> 3u64) - 1u64
     let s0: u64 = seed | 1u64
     let s1: u64 = seed * 3u64 + 7u64
     let s2: u64 = seed * 5u64 + 11u64

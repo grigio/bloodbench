@@ -7,7 +7,7 @@ Browser benchmark with compute, RAM, crypto, JSON and WebGL tests. The heavy ker
 - `src/bench.blood`, `package.blood`: Blood wasm kernels and manifest.
 - `web/js/protocol.js`: tests, areas, reference values, weights, scoring and device detection. Single source of truth for scoring.
 - `web/js/wasm.js`: engine loading, deterministic fixtures, calibration and wasm test runners.
-- `web/js/webgl.js`: WebGL renderer, live reactor canvas and shader benchmark.
+- `web/js/webgl.js`: WebGL renderer, live reactor canvas and plasma/Voronoi shader benchmarks.
 - `web/js/report.js`: report modal markup and Canvas2D PNG report card.
 - `web/js/storage.js`: localStorage history and JSON export/import.
 - `web/js/app.js`: boot, run orchestration, history, compare, versions and modal.
@@ -15,7 +15,7 @@ Browser benchmark with compute, RAM, crypto, JSON and WebGL tests. The heavy ker
 - `scripts/build.mjs`: builds the current tree and every `v*` tag snapshot into `dist/`.
 - `scripts/bundle.mjs`: wraps web ES modules plus embedded wasm, version metadata and manifest into a classic `dist/bundle.js` for offline `file://` and HTTP use.
 - `scripts/serve.mjs`: optional dependency-free static server.
-- `tests/smoke.mjs`: Node tests for wasm exports, kernels, fixtures, scoring and bundle integrity.
+- `tests/smoke.mjs`: Node tests for wasm exports, kernels, fixtures, scoring, storage, report markup and bundle integrity.
 - `.github/workflows/pages.yml`: CI build and GitHub Pages deploy.
 
 ## Invariants
@@ -39,4 +39,4 @@ node tests/smoke.mjs                # engine, scoring and bundle tests
 node scripts/build.mjs && node tests/smoke.mjs   # same as npm test
 ```
 
-`scripts/build.mjs` finds `blood` on `PATH`, then `~/.blood/bin/blood`, or uses `BLOOD_BIN`. `dist/index.html` works directly from disk without a server.
+`scripts/build.mjs` finds `blood` on `PATH`, then `~/.blood/bin/blood`, or uses `BLOOD_BIN`, and requires Blood 0.0.25 or newer. `dist/index.html` works directly from disk without a server.

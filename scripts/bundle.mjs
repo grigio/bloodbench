@@ -116,41 +116,53 @@ function runtimeScript(runtime) {
     return bytes;
   }
 
-  function handledPath(input) {
+  var appBase = new URL('.', location.href);
+  var siteBase = new URL((runtime.version && runtime.version.siteRoot) || './', appBase);
+
+  function handledUrl(input) {
     try {
       var raw = typeof input === 'string' ? input : (input && input.url) || String(input);
       var url = new URL(raw, location.href);
       if (location.protocol === 'http:' || location.protocol === 'https:') {
-        if (url.origin !== location.origin) return '';
+        if (url.origin !== location.origin) return null;
       } else if (url.protocol !== 'file:') {
-        return '';
+        return null;
       }
-      return decodeURIComponent(url.pathname);
+      return url;
     } catch (_) {
-      return '';
+      return null;
+    }
+  }
+
+  function matches(url, base, name) {
+    try {
+      var target = new URL(name, base);
+      return url.pathname === target.pathname && (url.protocol === 'file:' || url.origin === target.origin);
+    } catch (_) {
+      return false;
     }
   }
 
   // Older tagged snapshots call fetch() for these three files. Serve the embedded copies so
-  // they also run from file:// and without a server.
+  // they also run from file:// and without a server. Match only the app's own paths.
   if (typeof globalThis.fetch === 'function' && typeof globalThis.Response === 'function') {
     var nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = function (input, init) {
-      var pathname = handledPath(input);
-      if (pathname) {
-        if (runtime.wasmBase64 && /\\/bloodbench\\.wasm$/.test(pathname)) {
+      var url = handledUrl(input);
+      if (url) {
+        if (runtime.wasmBase64 && matches(url, appBase, 'bloodbench.wasm')) {
           return Promise.resolve(new Response(decodeWasm(), {
             status: 200,
             headers: { 'Content-Type': 'application/wasm' },
           }));
         }
-        if (runtime.version && /\\/version\\.json$/.test(pathname)) {
+        if (runtime.version && matches(url, appBase, 'version.json')) {
           return Promise.resolve(new Response(JSON.stringify(runtime.version), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           }));
         }
-        if (runtime.manifest && /\\/versions\\.json$/.test(pathname)) {
+        if (runtime.manifest && matches(url, siteBase, 'versions.json')) {
           return Promise.resolve(new Response(JSON.stringify(runtime.manifest), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },

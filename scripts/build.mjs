@@ -30,9 +30,23 @@ const WEB = path.join(ROOT, 'web');
 const TAG_RE = /^v[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const EXCLUDE_WEB = new Set(['version.json', 'bloodbench.wasm', 'bundle.js']);
 const ROOT_ONLY = process.argv.includes('--root-only');
+const MIN_BLOOD_VERSION = '0.0.25';
 
 function log(msg) {
   process.stdout.write(`${msg}\n`);
+}
+
+function versionAtLeast(version, minimum) {
+  const parse = (text) => String(text).split(/[^0-9]+/).filter(Boolean).map(Number);
+  const have = parse(version);
+  const need = parse(minimum);
+  if (!have.length) return false;
+  for (let i = 0; i < Math.max(have.length, need.length); i++) {
+    const a = have[i] ?? 0;
+    const b = need[i] ?? 0;
+    if (a !== b) return a > b;
+  }
+  return true;
 }
 
 function findBlood() {
@@ -47,7 +61,11 @@ function findBlood() {
     if (res.status !== 0) continue;
     const raw = `${res.stdout || res.stderr || ''}`.trim().split('\n')[0] || 'unknown';
     const match = raw.match(/blood\s+([0-9][^\s]*)/i);
-    return { bin, homeBin, raw, version: match ? match[1] : raw };
+    const version = match ? match[1] : raw;
+    if (!versionAtLeast(version, MIN_BLOOD_VERSION)) {
+      throw new Error(`Blood ${version} is too old; need ${MIN_BLOOD_VERSION} or newer (${bin}).`);
+    }
+    return { bin, homeBin, raw, version };
   }
   throw new Error('blood CLI not found on PATH or in ~/.blood/bin. Install it from https://github.com/anomalyco/blood or set BLOOD_BIN.');
 }
@@ -289,8 +307,20 @@ function main() {
     writeFileSync(path.join(work, '.nojekyll'), '');
     chmodSync(work, 0o755);
 
-    rmSync(DIST, { recursive: true, force: true });
-    renameSync(work, DIST);
+    const backup = path.join(ROOT, `.dist-old-${process.pid}`);
+    let hadOld = false;
+    if (existsSync(DIST)) {
+      rmSync(backup, { recursive: true, force: true });
+      renameSync(DIST, backup);
+      hadOld = true;
+    }
+    try {
+      renameSync(work, DIST);
+    } catch (err) {
+      if (hadOld) renameSync(backup, DIST);
+      throw err;
+    }
+    if (hadOld) rmSync(backup, { recursive: true, force: true });
     log(`  shelf  ${manifest.versions.length} version${manifest.versions.length === 1 ? '' : 's'} in versions.json (current + ${tagApps.length} tagged snapshot${tagApps.length === 1 ? '' : 's'})`);
     log(`  done   ${((Date.now() - started) / 1000).toFixed(1)}s -> ${path.relative(process.cwd(), DIST) || 'dist'}`);
   } catch (err) {

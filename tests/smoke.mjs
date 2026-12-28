@@ -11,7 +11,9 @@ import vm from 'node:vm';
 
 import {
   PROTOCOL_VERSION, TESTS, AREAS, scoreResults, buildScoring, resolveScoring,
+  safeColor, parseUserAgent,
 } from '../web/js/protocol.js';
+import { reportCardHtml } from '../web/js/report.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -124,6 +126,13 @@ await test('blake3 matches the official empty-input vector', () => {
   const expected = fold32(digest);
   const actual = u64(ex.bb_blake3(p, 0));
   assert.equal(hex(actual), hex(expected));
+
+  // Multi-chunk vector (1025 bytes, pattern 0..250) checks tree hashing and SIMD paths.
+  const vec = Buffer.from('d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444', 'hex');
+  const p2 = alloc(2048);
+  const input = new Uint8Array(ex.memory.buffer, p2, 1025);
+  for (let i = 0; i < input.length; i++) input[i] = i % 251;
+  assert.equal(hex(u64(ex.bb_blake3(p2, 1025))), hex(fold32(vec)));
 });
 
 await test('sha256 matches node:crypto over pseudo-random data', () => {
@@ -162,7 +171,19 @@ await test('json kernel accepts the 2 MiB NDJSON fixture and rejects bad input',
 
   const one = new TextEncoder().encode('{"id":7,"ts":8,"level":"warn","msg":"amber","lat":9}\n');
   new Uint8Array(ex.memory.buffer, p, one.length).set(one);
-  assert.notEqual(hex(u64(ex.bb_json(p, one.length))), hex(REJECTED));
+  const oneHash = u64(ex.bb_json(p, one.length));
+  assert.notEqual(hex(oneHash), hex(REJECTED));
+
+  // No trailing newline, CRLF, and trailing whitespace are accepted with the same digest.
+  for (const variant of [
+    '{"id":7,"ts":8,"level":"warn","msg":"amber","lat":9}',
+    '{"id":7,"ts":8,"level":"warn","msg":"amber","lat":9}\r\n',
+    '{"id":7,"ts":8,"level":"warn","msg":"amber","lat":9}   \n',
+  ]) {
+    const bytes = new TextEncoder().encode(variant);
+    new Uint8Array(ex.memory.buffer, p, bytes.length).set(bytes);
+    assert.equal(hex(u64(ex.bb_json(p, bytes.length))), hex(oneHash), `JSON variant mismatch: ${JSON.stringify(variant)}`);
+  }
 });
 
 await test('browser fixture generator stays byte-identical to the test fixture', async () => {
@@ -216,6 +237,15 @@ await test('memory kernels: write, read, copy and random access', () => {
   assert.equal(hex(a), hex(u64(ex.bb_mem_random(src, N, 7n, 1027n))), 'iters must round down to multiple of 4');
   assert.notEqual(hex(a), hex(u64(ex.bb_mem_random(src, N, 7n, 1028n))));
   assert.notEqual(hex(a), hex(u64(ex.bb_mem_random(src, N, 9n, 1024n))));
+
+  // Invalid sizes and destinations are rejected instead of trapping or aliasing.
+  const unaligned = alloc(128);
+  assert.equal(hex(u64(ex.bb_mem_read(unaligned, 100))), hex(REJECTED), 'unaligned mem_read');
+  assert.equal(hex(u64(ex.bb_mem_write(unaligned, 100, 1n))), hex(REJECTED), 'unaligned mem_write');
+  assert.equal(hex(u64(ex.bb_mem_copy(src, N, dst, 64))), hex(REJECTED), 'short mem_copy destination');
+  assert.equal(hex(u64(ex.bb_mem_random(unaligned, 100, 1n, 4n))), hex(REJECTED), 'non-power-of-two mem_random');
+  const tiny = alloc(8);
+  assert.equal(hex(u64(ex.bb_mem_random(tiny, 4, 1n, 4n))), hex(REJECTED), 'tiny mem_random');
 });
 
 await test('scoring: reference values score 1000, snapshots are stable', () => {
@@ -241,6 +271,15 @@ await test('scoring: reference values score 1000, snapshots are stable', () => {
   assert.equal(partialScored.complete, false);
   assert.ok(partialScored.areas.compute.score < 1000);
   assert.ok(partialScored.score > 0 && partialScored.score < 1000);
+  assert.equal(partialScored.tier.name, 'INCOMPLETE');
+
+  // Dropping a whole area also penalizes the index instead of renormalizing weights.
+  const noGpu = { ...results };
+  delete noGpu.webgl;
+  delete noGpu.voronoi;
+  const noGpuScored = scoreResults(noGpu);
+  assert.equal(noGpuScored.complete, false);
+  assert.ok(noGpuScored.score < 1000);
 
   // Stored scoring snapshot survives later protocol-independent reads and ignores result mutation.
   const scoring = buildScoring(results);
@@ -257,6 +296,103 @@ await test('scoring: reference values score 1000, snapshots are stable', () => {
   const legacy = resolveScoring({ results: { int: { value: TESTS[0].ref } }, protocol: 1 });
   assert.ok(legacy.score > 0);
   assert.equal(legacy.complete, false);
+  assert.equal(legacy.tier.name, 'INCOMPLETE');
+});
+
+await test('protocol: colors are sanitized and user agents parsed', () => {
+  assert.equal(safeColor('#AbC'), '#AbC');
+  assert.equal(safeColor('#ff2442'), '#ff2442');
+  assert.equal(safeColor('red; background: url(https://evil.invalid/x)'), '#ff2442');
+  assert.equal(safeColor('url(https://evil.invalid/x)', '#123456'), '#123456');
+  const chrome = parseUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/121.0.0.0 Safari/537.36');
+  assert.equal(chrome.browser, 'Chrome');
+  assert.equal(chrome.browserVersion, '121.0.0.0');
+  assert.equal(chrome.platform, 'Windows');
+  const ios = parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1');
+  assert.equal(ios.browser, 'Chrome');
+  assert.equal(ios.platform, 'iOS');
+});
+
+await test('storage: export stays clean, import merges, write failures are reported', async () => {
+  const mem = new Map();
+  let failWrites = false;
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => {
+      if (failWrites) throw new Error('quota exceeded');
+      mem.set(k, String(v));
+    },
+    removeItem: (k) => {
+      if (failWrites) throw new Error('quota exceeded');
+      mem.delete(k);
+    },
+  };
+  try {
+    const storage = await import('../web/js/storage.js');
+    const base = {
+      id: 'run-a',
+      timestamp: '2026-01-02T00:00:00.000Z',
+      protocol: PROTOCOL_VERSION,
+      results: { int: { value: TESTS[0].ref } },
+      version: { tag: 'current' },
+      scoring: { protocol: PROTOCOL_VERSION, score: 900, complete: true, areas: {}, tests: {}, defs: [] },
+    };
+    const first = storage.saveRun(base);
+    assert.equal(first.saved, true);
+    assert.equal(first.runs.length, 1);
+    const exported = JSON.parse(storage.exportRuns(first.runs));
+    assert.equal(exported.runs[0].imported, undefined, 'export must not mark runs as imported');
+
+    const incoming = JSON.stringify({
+      runs: [{ ...base, id: 'run-b', timestamp: '2026-01-03T00:00:00.000Z' }, { ...base, id: 'run-b' }],
+    });
+    const imported = storage.importRuns(incoming);
+    assert.equal(imported.saved, true);
+    assert.equal(imported.added, 1);
+    assert.equal(imported.runs.length, 2);
+    assert.equal(imported.runs[0].id, 'run-b');
+    assert.equal(imported.runs[0].imported, true);
+    const reexported = JSON.parse(storage.exportRuns(imported.runs));
+    assert.ok(reexported.runs.every((r) => r.imported === undefined), 're-export must strip imported flags');
+
+    failWrites = true;
+    const failedSave = storage.saveRun({ ...base, id: 'run-c' });
+    assert.equal(failedSave.saved, false);
+    const failedImport = storage.importRuns(JSON.stringify({ runs: [{ ...base, id: 'run-d' }] }));
+    assert.equal(failedImport.saved, false);
+    const failedDelete = storage.deleteRun('run-a');
+    assert.equal(failedDelete.saved, false);
+    assert.equal(storage.clearRuns().saved, false);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+await test('report card sanitizes imported colors and marks incomplete runs', () => {
+  const run = {
+    id: 'bad-run',
+    timestamp: '2026-01-02T00:00:00.000Z',
+    protocol: PROTOCOL_VERSION,
+    results: { int: { value: TESTS[0].ref } },
+    version: { tag: 'current', bloodVersion: '0.0.25' },
+    device: {},
+    scoring: {
+      protocol: PROTOCOL_VERSION,
+      score: 500,
+      complete: false,
+      areas: { compute: 500 },
+      tests: { int: 1000 },
+      defs: {
+        tests: [{ key: 'int', area: 'compute', name: 'Integer Mix', unit: 'Gmix/s', scale: 1e-9, ref: 1e9, decimals: 2 }],
+        areas: [{ key: 'compute', name: 'Compute', weight: 1, color: '#ff2442; background: url(https://evil.invalid/x)', short: 'CPU' }],
+      },
+    },
+  };
+  const html = reportCardHtml(run);
+  assert.ok(!html.includes('evil.invalid'), 'malicious color must not leak into report markup');
+  assert.ok(!html.includes('url('), 'CSS url() must not leak into report markup');
+  assert.match(html, /badge-warn/);
+  assert.match(html, /INCOMPLETE/);
 });
 
 if (!WASM_ARG && existsSync(path.join(ROOT, 'dist', 'bundle.js'))) {

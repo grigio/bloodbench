@@ -1,6 +1,6 @@
 # BloodBench
 
-A browser benchmark whose heavy kernels are written in Blood and compiled to freestanding WebAssembly. It measures compute, RAM bandwidth, hashing, JSON decoding and WebGL shader throughput, then produces a shareable report card. Works on desktop and mobile. The working tree always builds as `current`, and optional git tags freeze older snapshots that stay runnable and comparable.
+A browser benchmark whose heavy kernels are written in Blood and compiled to freestanding WebAssembly. It measures compute, RAM bandwidth, hashing, JSON decoding and WebGL shader throughput, including a raymarched Voronoi drops scene, then produces a shareable report card. Works on desktop and mobile. The working tree always builds as `current`, and optional git tags freeze older snapshots that stay runnable and comparable.
 
 No runtime dependencies: plain ES modules in source, one stylesheet, one wasm engine compiled by Blood. The built site is a self-contained folder that runs straight from `file://` or from any static web server.
 
@@ -12,17 +12,17 @@ No runtime dependencies: plain ES modules in source, one stylesheet, one wasm en
 | Memory | 25% | RAM Read, RAM Write, RAM Copy, RAM Random | GB/s, Mlook/s |
 | Crypto | 15% | BLAKE3, SHA-256 over a 4 MiB buffer | GB/s, MB/s |
 | Data | 10% | JSON NDJSON through `std.json.Framer` | MB/s |
-| WebGL GPU | 20% | Kaleidoscopic plasma fractal shader, 32 iterations per pixel | MPix/s |
+| WebGL GPU | 20% | Kaleidoscopic plasma fractal, raymarched 3D red drops exploding across a Voronoi cell field | MPix/s |
 
-All WASM kernels live in `src/bench.blood` and compile to `bloodbench.wasm` with zero host imports. The WebGL benchmark is host-driven GLSL with a synchronous readback and adaptive internal resolution.
+All WASM kernels live in `src/bench.blood` and compile to `bloodbench.wasm` with zero host imports. The WebGL benchmarks are host-driven GLSL with synchronous readback, frame output verification and adaptive internal resolution.
 
 ## Scoring
 
 - Raw results are stored in base units (bytes/s, FLOP/s, steps/s, lookups/s, pixels/s).
 - Each test is normalized so the protocol reference value equals 1000 points.
-- An area score is the geometric mean of its test scores.
-- The BloodBench Index is the weighted geometric mean of the available area scores.
-- Tiers: SANGUINE (1800+), AORTIC (1200+), ARTERIAL (750+), CAPILLARY (400+), VENOUS (below 400).
+- An area score is the geometric mean of its test scores multiplied by test coverage, so missing or failed tests lower the area instead of being ignored.
+- The BloodBench Index is the weighted geometric mean of the available area scores multiplied by area weight coverage. An incomplete run is marked `INCOMPLETE` and penalized rather than outscoring a complete run.
+- Tiers: SANGUINE (1800+), AORTIC (1200+), ARTERIAL (750+), CAPILLARY (400+), VENOUS (below 400). Incomplete runs get the INCOMPLETE tier.
 - Every run stores a snapshot of its scoring definitions, so runs recorded under an older protocol still render and compare with their original numbers.
 
 Tiers, weights, reference values and formatting live in `web/js/protocol.js`. Bump `PROTOCOL_VERSION` whenever fixtures, references or weights change in a way that makes scores incomparable. Comparisons across protocol versions show a warning.
@@ -45,7 +45,7 @@ The root build is always labeled `current`, so you get a runnable, comparable bu
 
 Requirements:
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.25 or newer on `PATH`, with `clang` and `wasm-ld` available. `scripts/build.mjs` also checks `~/.blood/bin/blood` as a fallback and honors `BLOOD_BIN`.
+- [Blood](https://github.com/anomalyco/blood) 0.0.25 or newer on `PATH`, with `clang` and `wasm-ld` available. `scripts/build.mjs` also checks `~/.blood/bin/blood` as a fallback, honors `BLOOD_BIN` and enforces the minimum Blood version.
 - Node.js 20 or newer.
 
 ```sh
@@ -84,7 +84,7 @@ node tests/smoke.mjs --perf          # also print rough throughput numbers
 
 ## CI and deployment
 
-`.github/workflows/pages.yml` installs Blood, Clang + `wasm-ld`, runs `node scripts/build.mjs`, runs the smoke tests, and deploys `dist/` to GitHub Pages on pushes to `main` and on `v*` tags. In the repository settings, set Pages source to "GitHub Actions". The workflow fetches full history and tags so every tagged version is rebuilt.
+`.github/workflows/pages.yml` installs pinned Blood 0.0.25 and Clang + `wasm-ld`, runs `node scripts/build.mjs`, runs the smoke tests, and deploys `dist/` to GitHub Pages on pushes to `main` and on `v*` tags. In the repository settings, set Pages source to "GitHub Actions". The workflow fetches full history and tags so every tagged version is rebuilt. Because tags are rebuilt with the current Blood toolchain, each run records `bloodVersion` and comparisons warn when the compiler differs.
 
 In each version's `version.json`, `siteRoot` points back to the site root (`./` at the root, `../../` inside `versions/<tag>/`) so the Versions view and manifest links resolve from any depth.
 
@@ -97,18 +97,18 @@ web/index.html           App shell: benchmark, history, versions, report dialog
 web/css/style.css        Dark arterial theme, responsive with mobile bottom dock
 web/js/protocol.js       Tests, areas, references, scoring, formatting, device detection
 web/js/wasm.js           Engine loader, deterministic fixtures, calibration, wasm runners
-web/js/webgl.js          WebGL renderer, live reactor canvas, shader benchmark
+web/js/webgl.js          WebGL renderer, live reactor canvas, plasma + Voronoi shader benchmarks
 web/js/report.js         Report card DOM + Canvas2D PNG renderer
 web/js/storage.js        localStorage run history, export/import
 web/js/app.js            Boot, run orchestration, history, compare, versions, modal
 scripts/build.mjs        Builds current tree and all tagged versions into dist/
 scripts/bundle.mjs       Zero-dependency ES module bundler + embedded wasm/runtime
 scripts/serve.mjs        Dependency-free static server for dist/
-tests/smoke.mjs          Node smoke tests against the compiled wasm and protocol
+tests/smoke.mjs          Node smoke tests for wasm, scoring, storage, report and bundle
 .github/workflows/pages.yml  CI build and GitHub Pages deploy
 ```
 
-The engine exports `memory`, `blood_alloc`, `blood_free` and `bb_*` kernels. The smoke tests verify zero wasm imports, required exports, kernel determinism, BLAKE3 against the official empty-input vector, SHA-256 against `node:crypto`, JSON fixture checksum `0xae22fe37c14a30b3` plus rejection cases, memory kernel correctness, scoring math, and that `dist/bundle.js` parses as a classic script with the exact compiled wasm embedded.
+The engine exports `memory`, `blood_alloc`, `blood_free` and `bb_*` kernels. The smoke tests verify zero wasm imports, required exports, kernel determinism, BLAKE3 against official empty and multi-chunk vectors, SHA-256 against `node:crypto`, JSON fixture checksum `0xae22fe37c14a30b3` plus rejection and line-ending cases, memory kernel correctness and guard rejections, scoring and incomplete-run math, color sanitization, storage failure handling, report card markup, and that `dist/bundle.js` parses as a classic script with the exact compiled wasm embedded.
 
 ## Privacy
 

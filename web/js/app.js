@@ -3,12 +3,12 @@
 import {
   PROTOCOL_VERSION, SCHEMA_VERSION, TESTS, AREAS, TEST_BY_KEY, AREA_BY_KEY,
   WASM_URL, VERSION_URL, geometricMean, formatMetric, formatScore, formatDate,
-  formatBytes, formatDeviceLine, detectDevice, resolveScoring, buildScoring,
+  formatBytes, formatDeviceLine, detectDevice, resolveScoring, buildScoring, safeColor,
 } from './protocol.js';
 
 import { loadWasmEngine, runWasmTests } from './wasm.js';
 import { GLRenderer } from './webgl.js';
-import { loadRuns, saveRun, deleteRun, clearRuns, exportRuns, importRuns } from './storage.js';
+import { STORAGE_KEY, loadRuns, saveRun, deleteRun, clearRuns, exportRuns, importRuns } from './storage.js';
 import { reportCardHtml, downloadReportCardPNG, escapeHtml, screenLabel } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -71,8 +71,10 @@ const state = {
   activeRunId: null,
   activeTab: null,
   navReady: false,
+  starting: false,
   clearArmed: false,
   clearTimer: 0,
+  refreshPromise: null,
 };
 
 const TOTAL_TESTS = TESTS.length;
@@ -153,7 +155,7 @@ function buildCards() {
       </header>
       ${area.key === 'gpu' ? `
       <div class="gpu-note">
-        <span>Kaleidoscope plasma + biconcave cells, 32 steps / pixel</span>
+        <span>Kaleidoscope plasma + raymarched 3D Voronoi drops, 32 steps / pixel</span>
         <span data-gpu-ver>${escapeHtml(glLabel)}</span>
       </div>` : ''}
       <div class="test-list">${rows}</div>`;
@@ -241,7 +243,9 @@ function updateArea(areaKey) {
     if (r && !r.error && Number.isFinite(r.value) && r.value > 0) scores.push(1000 * (r.value / def.ref));
   }
   const scoreEl = card.querySelector('[data-area-score]');
-  if (scoreEl) scoreEl.textContent = scores.length ? formatScore(geometricMean(scores)) : '---';
+  // Match scoring coverage: missing tests pull the live area score down.
+  const areaScore = scores.length ? geometricMean(scores) * (scores.length / defs.length) : 0;
+  if (scoreEl) scoreEl.textContent = scores.length ? formatScore(areaScore) : '---';
   const rows = [...card.querySelectorAll('.test-row')];
   const anyRunning = rows.some((r) => r.classList.contains('is-running'));
   card.classList.toggle('is-active', anyRunning);
@@ -299,6 +303,22 @@ function renderDeviceChips() {
   if (d.displayHz) chips.push({ k: 'Refresh', v: `~${d.displayHz} Hz`, title: 'Estimated from requestAnimationFrame cadence', optional: true });
 
   els.deviceChips.innerHTML = chips.map((c) => `<span class="chip${c.optional ? ' chip-optional' : ''}${c.cls ? ` ${c.cls}` : ''}" title="${escapeHtml(c.title || '')}"><span class="chip-k">${escapeHtml(c.k)}</span><span class="chip-v">${escapeHtml(c.v)}</span></span>`).join('');
+}
+
+function refreshDisplayHz() {
+  if (state.device.displayHz > 0) return Promise.resolve(state.device.displayHz);
+  if (state.refreshPromise) return state.refreshPromise;
+  const p = measureRefreshRate().then((hz) => {
+    if (hz > 0) {
+      state.device.displayHz = hz;
+      renderDeviceChips();
+    }
+    return state.device.displayHz;
+  }).finally(() => {
+    if (state.refreshPromise === p) state.refreshPromise = null;
+  });
+  state.refreshPromise = p;
+  return p;
 }
 
 function measureRefreshRate(durationMs = 420) {
@@ -411,8 +431,9 @@ async function loadVersionMeta() {
 }
 
 function loadEngine() {
+  if (state.engine) return Promise.resolve(state.engine);
+  if (state.enginePromise) return state.enginePromise;
   els.engineBanner.hidden = true;
-  state.engine = null;
   setRunButton('loading');
   const p = (async () => {
     try {
@@ -430,6 +451,8 @@ function loadEngine() {
       showEngineError(err);
       setRunButton('error');
       return null;
+    } finally {
+      if (state.enginePromise === p) state.enginePromise = null;
     }
   })();
   state.enginePromise = p;
@@ -531,14 +554,18 @@ function versionSnapshot() {
 // ---------------------------------------------------------------------------
 
 async function startRun() {
-  if (state.running) return;
+  if (state.running || state.starting) return;
+  state.starting = true;
   if (!state.engine) {
-    if (state.enginePromise) await state.enginePromise;
-    if (!state.engine) {
-      toast('Benchmark engine is not loaded', 'error');
+    const loaded = await loadEngine();
+    if (!loaded) {
+      state.starting = false;
+      toast('Benchmark engine could not be loaded', 'error');
       return;
     }
   }
+  await refreshDisplayHz();
+  state.starting = false;
   const engine = state.engine;
   state.running = true;
   state.abort = new AbortController();
@@ -571,14 +598,14 @@ async function startRun() {
       if (sub) sub.textContent = 'warming up';
       refreshProgress(`Running ${def.name}`, `${AREA_BY_KEY[def.area]?.name || def.area} / calibrating iteration count`);
     },
-    onSample(key, rate, index) {
+    onSample(key, rate, index, total) {
       const def = TEST_BY_KEY[key];
       if (!def) return;
       const row = getRow(key);
       const metric = row?.querySelector('[data-test-metric]');
       const sub = row?.querySelector('[data-test-sub]');
       if (metric) metric.textContent = formatMetric(def, rate);
-      if (sub) sub.textContent = `sample ${index + 1} / 3`;
+      if (sub) sub.textContent = total ? `sample ${index + 1} / ${total}` : `sample ${index + 1}`;
     },
     onDone(key, result, def) {
       completed.add(key);
@@ -603,7 +630,7 @@ async function startRun() {
       err.name = 'AbortError';
       throw err;
     }
-    await runWebglTest(hooks, signal);
+    await runGpuTests(hooks, signal);
 
     const scoring = buildScoring(state.results);
     if (!(scoring.score > 0)) throw new Error('No benchmark test produced a valid result');
@@ -620,7 +647,8 @@ async function startRun() {
       scoring,
     };
 
-    state.runs = saveRun(run);
+    const saved = saveRun(run);
+    state.runs = saved.runs;
     state.lastRun = run;
     state.running = false;
     state.abort = null;
@@ -628,6 +656,7 @@ async function startRun() {
     setRunButton('idle');
     els.lastReportBtn.hidden = false;
     setStatus('Run complete', `BloodBench Index ${formatScore(scoring.score)} / ${scoring.tier.name} tier`, 1);
+    if (!saved.saved) toast('Run finished, but local history could not be saved (storage full or blocked)', 'error');
     renderHistory();
     updateReactorIdle();
     openReport(run);
@@ -638,6 +667,8 @@ async function startRun() {
     setRunButton('idle');
     clearRunningStates();
     if (isAbort(err)) {
+      state.results = {};
+      resetCards();
       setStatus('Run cancelled', 'Partial results were discarded', 0);
       updateReactorIdle();
       hideStatusLater('Run cancelled');
@@ -650,39 +681,42 @@ async function startRun() {
   }
 }
 
-async function runWebglTest(hooks, signal) {
-  const def = TEST_BY_KEY.webgl;
+async function runGpuTests(hooks, signal) {
+  const gpuDefs = TESTS.filter((t) => t.area === 'gpu');
   const supported = !!(state.gl && state.glInfo && state.glInfo.supported);
   if (!supported) {
     const err = new Error(state.glInfo?.error || 'WebGL is not available in this browser');
-    hooks.onError('webgl', err, def);
+    for (const def of gpuDefs) hooks.onError(def.key, err, def);
     return;
   }
-  hooks.onStart('webgl', def);
-  els.reactorLabel.textContent = 'WEBGL REACTOR / BENCHMARKING';
-  try {
-    const result = await state.gl.benchmark({
-      mobile: state.device.mobile,
-      signal,
-      onProgress: (key, rate, index) => {
-        hooks.onSample(key, rate, index);
-        els.reactorStat.textContent = formatMetric(def, rate);
-      },
-    });
-    if (signal.aborted) {
-      const err = new Error('Benchmark cancelled');
-      err.name = 'AbortError';
-      throw err;
+  for (const def of gpuDefs) {
+    hooks.onStart(def.key, def);
+    els.reactorLabel.textContent = `WEBGL REACTOR / ${def.name.toUpperCase()}`;
+    try {
+      const result = await state.gl.benchmark(def.key === 'webgl' ? 'plasma' : def.key, {
+        mobile: state.device.mobile,
+        signal,
+        onProgress: (key, rate, index) => {
+          hooks.onSample(def.key, rate, index, null);
+          els.reactorStat.textContent = formatMetric(def, rate);
+        },
+      });
+      if (signal.aborted) {
+        const err = new Error('Benchmark cancelled');
+        err.name = 'AbortError';
+        throw err;
+      }
+      result.key = def.key;
+      state.results[def.key] = result;
+      hooks.onDone(def.key, result, def);
+      els.reactorLabel.textContent = 'WEBGL REACTOR / LIVE';
+      els.reactorStat.textContent = `${formatMetric(def, result.value)} / ${formatScore(1000 * (result.value / def.ref))} pts`;
+    } catch (err) {
+      if (isAbort(err)) throw err;
+      hooks.onError(def.key, err, def);
+      els.reactorLabel.textContent = 'WEBGL REACTOR / ERROR';
+      els.reactorStat.textContent = 'unavailable';
     }
-    state.results.webgl = result;
-    hooks.onDone('webgl', result, def);
-    els.reactorLabel.textContent = 'WEBGL REACTOR / LIVE';
-    els.reactorStat.textContent = `${formatMetric(def, result.value)} / ${formatScore(1000 * (result.value / def.ref))} pts`;
-  } catch (err) {
-    if (isAbort(err)) throw err;
-    hooks.onError('webgl', err, def);
-    els.reactorLabel.textContent = 'WEBGL REACTOR / ERROR';
-    els.reactorStat.textContent = 'unavailable';
   }
 }
 
@@ -860,6 +894,34 @@ function deltaHtml(pct) {
   return `<span class="cmp-delta ${cls}">${sign}${pct.toFixed(1)}%</span>`;
 }
 
+function deviceWarningMessages(base, cand) {
+  const warnings = [];
+  const bd = base.device || {};
+  const cd = cand.device || {};
+  const bv = base.version || {};
+  const cv = cand.version || {};
+  const browserLabel = (d) => `${d.browser || 'Browser'}${d.browserVersion ? ` ${String(d.browserVersion).split('.')[0]}` : ''}`;
+  const bits = [];
+  if (browserLabel(bd) !== browserLabel(cd)) bits.push(`browser ${browserLabel(bd)} vs ${browserLabel(cd)}`);
+  if ((bd.platform || '') !== (cd.platform || '') || !!bd.mobile !== !!cd.mobile) {
+    bits.push(`platform ${formatDeviceLine(bd)} vs ${formatDeviceLine(cd)}`);
+  }
+  if ((bd.cores || 0) !== (cd.cores || 0)) bits.push(`CPU threads ${bd.cores || '?'} vs ${cd.cores || '?'}`);
+  if ((bd.gpuRenderer || '') !== (cd.gpuRenderer || '')) {
+    bits.push(`GPU ${bd.gpuRenderer || 'n/a'} vs ${cd.gpuRenderer || 'n/a'}`);
+  }
+  if (bd.screenW !== cd.screenW || bd.screenH !== cd.screenH || bd.dpr !== cd.dpr) {
+    bits.push(`display ${screenLabel(bd)} vs ${screenLabel(cd)}`);
+  }
+  if (bits.length) {
+    warnings.push(`Different environment: ${bits.map(escapeHtml).join('; ')}. Deltas mix hardware and software changes.`);
+  }
+  if ((bv.bloodVersion || '') !== (cv.bloodVersion || '')) {
+    warnings.push(`Blood compiler mismatch: baseline used ${escapeHtml(bv.bloodVersion || 'unknown')}, candidate used ${escapeHtml(cv.bloodVersion || 'unknown')}. Code generation differences can change scores.`);
+  }
+  return warnings;
+}
+
 function renderCompare() {
   const base = state.runs.find((r) => r.id === els.baseSelect.value);
   const cand = state.runs.find((r) => r.id === els.candSelect.value);
@@ -906,7 +968,7 @@ function renderCompare() {
     const hasB = Number.isFinite(bv);
     const hasC = Number.isFinite(cv);
     return `<tr class="cmp-area">
-      <td><span class="cmp-metric-dot" style="background:${escapeHtml(area.color || '#ff2442')}"></span>${escapeHtml(area.name)} <span class="cmp-raw" style="display:inline;margin-left:6px">${Math.round((area.weight || 0) * 100)}% weight</span></td>
+      <td><span class="cmp-metric-dot" style="background:${safeColor(area.color)}"></span>${escapeHtml(area.name)} <span class="cmp-raw" style="display:inline;margin-left:6px">${Math.round((area.weight || 0) * 100)}% weight</span></td>
       <td>${hasB ? formatScore(bv) : '<span class="cmp-na">n/a</span>'}</td>
       <td>${hasC ? formatScore(cv) : '<span class="cmp-na">n/a</span>'}</td>
       <td>${deltaHtml(hasB && hasC ? pctDelta(bv, cv) : null)}</td>
@@ -922,9 +984,9 @@ function renderCompare() {
     const cRaw = cand.results?.[def.key]?.value;
     const bRawOk = Number.isFinite(bRaw) && bRaw > 0 && !base.results?.[def.key]?.error;
     const cRawOk = Number.isFinite(cRaw) && cRaw > 0 && !cand.results?.[def.key]?.error;
-    const color = areaDefs.find((a) => a.key === def.area)?.color || '#ff2442';
+    const color = safeColor(areaDefs.find((a) => a.key === def.area)?.color);
     return `<tr class="cmp-test">
-      <td><span class="cmp-metric-dot" style="background:${escapeHtml(color)}"></span>${escapeHtml(def.name)}</td>
+      <td><span class="cmp-metric-dot" style="background:${color}"></span>${escapeHtml(def.name)}</td>
       <td>${hasB ? formatScore(bv) : '<span class="cmp-na">n/a</span>'}${hasB && bRawOk ? `<span class="cmp-raw">${escapeHtml(formatMetric(def, bRaw))}</span>` : ''}</td>
       <td>${hasC ? formatScore(cv) : '<span class="cmp-na">n/a</span>'}${hasC && cRawOk ? `<span class="cmp-raw">${escapeHtml(formatMetric(def, cRaw))}</span>` : ''}</td>
       <td>${deltaHtml(hasB && hasC ? pctDelta(bv, cv) : null)}</td>
@@ -935,9 +997,13 @@ function renderCompare() {
   if (bSc.protocol !== cSc.protocol) {
     warnings.push(`Protocol mismatch: baseline ran under protocol v${escapeHtml(bSc.protocol)}, candidate under v${escapeHtml(cSc.protocol)}. Raw scores may not be directly comparable.`);
   }
-  if (base.device?.platform !== cand.device?.platform || base.device?.mobile !== cand.device?.mobile) {
-    warnings.push(`Different devices/platforms: ${escapeHtml(formatDeviceLine(base.device || {}))} vs ${escapeHtml(formatDeviceLine(cand.device || {}))}. Deltas mix hardware and software changes.`);
+  if (!bSc.complete || !cSc.complete) {
+    const sides = [];
+    if (!bSc.complete) sides.push('baseline');
+    if (!cSc.complete) sides.push('candidate');
+    warnings.push(`Incomplete run (${sides.join(' and ')}): missing or failed tests are penalized in the index and shown as n/a.`);
   }
+  warnings.push(...deviceWarningMessages(base, cand));
 
   els.compareBody.innerHTML = `
     <div class="compare-summary">
@@ -1033,11 +1099,15 @@ function bindHistory() {
       if (run) openReport(run);
     } else if (btn.dataset.action === 'delete') {
       disarmClear();
-      state.runs = deleteRun(id);
+      const res = deleteRun(id);
+      state.runs = res.runs;
+      if (state.lastRun?.id === id) state.lastRun = null;
+      if (state.activeRunId === id) state.activeRunId = null;
       els.lastReportBtn.hidden = state.runs.length === 0;
       renderHistory();
       updateReactorIdle();
-      toast('Run deleted');
+      if (res.saved) toast('Run deleted');
+      else toast('Run removed from view, but local storage could not be updated', 'error');
     }
   });
 
@@ -1062,13 +1132,14 @@ function bindHistory() {
     if (!file) return;
     try {
       const text = await file.text();
-      const { runs, added } = importRuns(text);
+      const { runs, added, saved } = importRuns(text);
       state.runs = runs;
       els.lastReportBtn.hidden = state.runs.length === 0;
       disarmClear();
       renderHistory();
       updateReactorIdle();
-      if (added) toast(`Imported ${added} run${added === 1 ? '' : 's'}`, 'success');
+      if (!saved) toast('Runs imported for this view, but local storage could not save them', 'error');
+      else if (added) toast(`Imported ${added} run${added === 1 ? '' : 's'}`, 'success');
       else toast('No new runs found in that file');
     } catch (err) {
       toast(`Import failed: ${(err && err.message) || err}`, 'error');
@@ -1085,13 +1156,23 @@ function bindHistory() {
       return;
     }
     disarmClear();
-    state.runs = clearRuns();
+    const res = clearRuns();
+    state.runs = res.runs;
     state.activeRunId = null;
     state.lastRun = null;
     els.lastReportBtn.hidden = true;
     renderHistory();
     updateReactorIdle();
-    toast('Local history cleared', 'success');
+    if (res.saved) toast('Local history cleared', 'success');
+    else toast('History cleared for this view, but local storage could not be updated', 'error');
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key && e.key !== STORAGE_KEY) return;
+    state.runs = loadRuns();
+    els.lastReportBtn.hidden = state.runs.length === 0;
+    renderHistory();
+    updateReactorIdle();
   });
 }
 
@@ -1241,14 +1322,11 @@ function boot() {
   renderHistory();
   renderVersions();
   updateReactorIdle();
-  setRunButton('loading');
+  setRunButton('idle');
   loadVersionMeta();
-  loadEngine();
-  measureRefreshRate().then((hz) => {
-    if (hz > 0) {
-      state.device.displayHz = hz;
-      renderDeviceChips();
-    }
+  refreshDisplayHz();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !state.device.displayHz) refreshDisplayHz();
   });
 }
 

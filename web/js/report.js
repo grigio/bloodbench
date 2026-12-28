@@ -4,7 +4,7 @@
 
 import {
   PROTOCOL_VERSION, resolveScoring, formatMetric, formatScore, formatBytes,
-  formatDate, formatDeviceLine,
+  formatDate, formatDeviceLine, safeColor,
 } from './protocol.js';
 
 export function escapeHtml(value) {
@@ -59,7 +59,7 @@ function axisMax(scores) {
 }
 
 function areaColor(defs, key) {
-  return defs.find((a) => a.key === key)?.color || '#ff2442';
+  return safeColor(defs.find((a) => a.key === key)?.color);
 }
 
 function buildView(run) {
@@ -115,14 +115,15 @@ export function reportCardHtml(run) {
     .map(({ area, score }) => {
       const pct = Math.max(1.5, Math.min(100, (score / view.maxArea) * 100));
       const refPct = Math.min(100, (1000 / view.maxArea) * 100);
+      const color = safeColor(area.color);
       return `
       <div class="rc-bar-row">
         <div class="rc-bar-head">
           <span class="rc-bar-name">${escapeHtml(area.name)} <em>${Math.round((area.weight || 0) * 100)}% weight</em></span>
-          <span class="rc-bar-score" style="color:${escapeHtml(area.color || '#ff2442')}">${formatScore(score)}</span>
+          <span class="rc-bar-score" style="color:${color}">${formatScore(score)}</span>
         </div>
         <div class="rc-bar-track">
-          <div class="rc-bar-fill" style="width:${pct}%;background:linear-gradient(90deg, ${escapeHtml(area.color || '#ff2442')}55, ${escapeHtml(area.color || '#ff2442')})"></div>
+          <div class="rc-bar-fill" style="width:${pct}%;background:linear-gradient(90deg, ${color}55, ${color})"></div>
           <span class="rc-ref-tick" style="left:${refPct}%" title="Reference = 1000"></span>
         </div>
       </div>`;
@@ -162,6 +163,7 @@ export function reportCardHtml(run) {
         <span class="badge badge-version">${escapeHtml(v.tag || 'current')}</span>
         <span class="badge">protocol v${escapeHtml(view.protocol)}</span>
         <span class="badge badge-blood">blood ${escapeHtml(v.bloodVersion || '?')}</span>
+        ${view.sc.complete ? '' : '<span class="badge badge-warn">incomplete</span>'}
       </div>
     </header>
 
@@ -195,7 +197,7 @@ export function reportCardHtml(run) {
 
     <footer class="rc-foot">
       <span>${escapeHtml(formatDeviceLine(d))} / ${formatScore(view.score)} pts / ${escapeHtml(view.tier.name)}</span>
-      <span>wasm kernels verified / 0 host imports</span>
+      <span>${view.sc.complete ? 'all tests completed' : 'incomplete run'} / wasm kernels verified / 0 host imports</span>
     </footer>
   </article>`;
 }
@@ -236,6 +238,7 @@ function tierColor(name) {
     ARTERIAL: '#ffc53d',
     CAPILLARY: '#ff9fb8',
     VENOUS: '#c7b2d6',
+    INCOMPLETE: '#d9a04a',
   };
   return map[String(name || '').toUpperCase()] || '#ff3d58';
 }
@@ -307,6 +310,7 @@ export function renderReportCardCanvas(run) {
 
   // Badges on the right.
   const badges = [v.tag || 'current', `protocol v${view.protocol}`, `blood ${v.bloodVersion || '?'}`];
+  if (!view.sc.complete) badges.push('incomplete');
   ctx.font = `700 15px ${mono}`;
   let bx = W - M;
   for (let i = badges.length - 1; i >= 0; i--) {
@@ -370,7 +374,7 @@ export function renderReportCardCanvas(run) {
 
   let y = yAreas + 46;
   for (const { area, score } of view.areaScores) {
-    const color = area.color || '#ff2442';
+    const color = safeColor(area.color);
     const pct = Math.max(0.015, Math.min(1, score / view.maxArea));
     ctx.fillStyle = '#f2dfe2';
     ctx.font = `700 18px ${sans}`;
@@ -473,7 +477,8 @@ export function renderReportCardCanvas(run) {
 
 export function downloadReportCardPNG(run) {
   const canvas = renderReportCardCanvas(run);
-  const tag = run.version?.tag || 'current';
+  const rawTag = String(run.version?.tag || 'current');
+  const tag = rawTag.replace(/[^A-Za-z0-9._+-]+/g, '_').replace(/^\.+/, '').slice(0, 64) || 'current';
   const filename = `bloodbench-${tag}-${Math.round(resolveScoring(run).score)}-${String(run.timestamp || '').slice(0, 10)}.png`;
   const save = (url) => {
     const a = document.createElement('a');

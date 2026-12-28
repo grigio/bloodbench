@@ -1,5 +1,6 @@
 dist/
 .dist-tmp-*/
+.dist-old-*/
 web/bloodbench.wasm
 web/version.json
 node_modules/

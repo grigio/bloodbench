@@ -2,7 +2,7 @@
 // Bump PROTOCOL_VERSION whenever benchmarks, fixtures, references or weights change in a way
 // that makes raw scores from different versions incomparable.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const SCHEMA_VERSION = 1;
 
 export const WASM_URL = './bloodbench.wasm';
@@ -121,6 +121,16 @@ export const TESTS = [
     ref: 100e6,
     decimals: 1,
   },
+  {
+    key: 'voronoi',
+    area: 'gpu',
+    name: 'Voronoi Drops',
+    blurb: 'Raymarched 3D red droplets exploding across an animated Voronoi cell field.',
+    unit: 'MPix/s',
+    scale: 1e-6,
+    ref: 10e6,
+    decimals: 1,
+  },
 ];
 
 export const AREAS = [
@@ -139,8 +149,72 @@ export const TIERS = [
   { min: 0, name: 'VENOUS', blurb: 'Slow return, but every drop still counts.' },
 ];
 
+const INCOMPLETE_TIER = {
+  name: 'INCOMPLETE',
+  blurb: 'One or more tests failed or were missing; the index is penalized.',
+};
+const KNOWN_TIER_NAMES = new Set([...TIERS.map((t) => t.name), INCOMPLETE_TIER.name]);
+
 export const TEST_BY_KEY = Object.fromEntries(TESTS.map((t) => [t.key, t]));
 export const AREA_BY_KEY = Object.fromEntries(AREAS.map((a) => [a.key, a]));
+
+const COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const KEY_RE = /^[A-Za-z0-9_-]{1,48}$/;
+
+/** Accept only simple hex colors from stored or imported run data. */
+export function safeColor(value, fallback = '#ff2442') {
+  const text = String(value ?? '');
+  return COLOR_RE.test(text) ? text : fallback;
+}
+
+function sanitizeScoringDefs(defs) {
+  if (!defs || !Array.isArray(defs.tests) || !Array.isArray(defs.areas)) return null;
+  const tests = [];
+  for (const raw of defs.tests) {
+    if (!raw || typeof raw !== 'object') continue;
+    const key = String(raw.key ?? '');
+    if (!KEY_RE.test(key)) continue;
+    const ref = Number(raw.ref);
+    const scale = Number(raw.scale);
+    if (!Number.isFinite(ref) || ref <= 0 || !Number.isFinite(scale) || scale <= 0) continue;
+    const decimals = Number(raw.decimals);
+    tests.push({
+      key,
+      area: String(raw.area ?? ''),
+      name: String(raw.name ?? key),
+      unit: String(raw.unit ?? ''),
+      scale,
+      ref,
+      decimals: Number.isFinite(decimals) ? decimals : 1,
+    });
+  }
+  const areas = [];
+  for (const raw of defs.areas) {
+    if (!raw || typeof raw !== 'object') continue;
+    const key = String(raw.key ?? '');
+    if (!KEY_RE.test(key)) continue;
+    const weight = Number(raw.weight);
+    areas.push({
+      key,
+      name: String(raw.name ?? key),
+      weight: Number.isFinite(weight) && weight >= 0 ? weight : 0,
+      color: safeColor(raw.color),
+      short: String(raw.short ?? ''),
+    });
+  }
+  if (!tests.length || !areas.length) return null;
+  return { tests, areas };
+}
+
+function cleanMap(raw, defs) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const def of defs) {
+    const value = raw[def.key];
+    if (Number.isFinite(value)) out[def.key] = value;
+  }
+  return out;
+}
 
 export function geometricMean(values) {
   const xs = values.filter((v) => Number.isFinite(v) && v > 0);
@@ -159,7 +233,9 @@ export function scoreResults(results, defs = null) {
   const areaDefs = defs?.areas || AREAS;
   const tests = {};
   const byArea = {};
+  const testsPerArea = {};
   for (const def of testDefs) {
+    testsPerArea[def.area] = (testsPerArea[def.area] || 0) + 1;
     const r = results[def.key];
     if (!r || !Number.isFinite(r.value) || r.value <= 0 || r.error) continue;
     const score = 1000 * (r.value / def.ref);
@@ -169,21 +245,31 @@ export function scoreResults(results, defs = null) {
   const areas = {};
   let weightSum = 0;
   let logSum = 0;
+  let totalWeight = 0;
+  let coveredWeight = 0;
   for (const area of areaDefs) {
+    totalWeight += area.weight;
     const list = byArea[area.key] || [];
+    const total = testsPerArea[area.key] || 0;
     if (!list.length) continue;
-    const score = geometricMean(list);
+    // Missing or failed tests reduce the area score instead of being dropped,
+    // so an incomplete run cannot outscore a complete one.
+    const coverage = total > 0 ? list.length / total : 1;
+    const score = geometricMean(list) * coverage;
     areas[area.key] = { score, weight: area.weight, tests: list.length };
     weightSum += area.weight;
+    coveredWeight += area.weight;
     logSum += area.weight * Math.log(score);
   }
-  const overall = weightSum > 0 ? Math.exp(logSum / weightSum) : 0;
+  const weightCoverage = totalWeight > 0 ? coveredWeight / totalWeight : 0;
+  const overall = weightSum > 0 ? Math.exp(logSum / weightSum) * weightCoverage : 0;
+  const complete = Object.keys(tests).length === testDefs.length;
   return {
     tests,
     areas,
     score: overall,
-    tier: tierFor(overall),
-    complete: Object.keys(tests).length === testDefs.length,
+    tier: complete ? tierFor(overall) : INCOMPLETE_TIER,
+    complete,
   };
 }
 
@@ -227,16 +313,29 @@ export function buildScoring(results) {
  */
 export function resolveScoring(run) {
   const stored = run.scoring;
-  if (stored && stored.defs && Array.isArray(stored.defs.tests)) {
+  const storedDefs = stored ? sanitizeScoringDefs(stored.defs) : null;
+  if (stored && storedDefs) {
     const score = Number.isFinite(stored.score) ? stored.score : 0;
+    const complete = !!stored.complete;
+    const storedTierName = stored.tier && typeof stored.tier.name === 'string'
+      ? stored.tier.name.toUpperCase()
+      : '';
+    let tier;
+    if (!complete) tier = INCOMPLETE_TIER;
+    else if (KNOWN_TIER_NAMES.has(storedTierName)) {
+      tier = {
+        name: storedTierName,
+        blurb: typeof stored.tier.blurb === 'string' ? stored.tier.blurb : '',
+      };
+    } else tier = tierFor(score);
     return {
       protocol: stored.protocol ?? run.protocol ?? null,
       score,
-      tier: stored.tier && stored.tier.name ? stored.tier : tierFor(score),
-      areas: stored.areas || {},
-      tests: stored.tests || {},
-      complete: !!stored.complete,
-      defs: stored.defs,
+      tier,
+      areas: cleanMap(stored.areas, storedDefs.areas),
+      tests: cleanMap(stored.tests, storedDefs.tests),
+      complete,
+      defs: storedDefs,
     };
   }
   const defs = scoringDefs();
@@ -292,8 +391,11 @@ export function formatDate(iso, withTime = true) {
 export function parseUserAgent(ua = '', uaData = null) {
   const out = { browser: 'Browser', browserVersion: '', platform: '' };
   const checks = [
-    [/Edg\/([\d.]+)/, 'Edge'],
+    [/Edg(?:A|iOS)?\/([\d.]+)/, 'Edge'],
     [/OPR\/([\d.]+)/, 'Opera'],
+    [/SamsungBrowser\/([\d.]+)/, 'Samsung Internet'],
+    [/FxiOS\/([\d.]+)/, 'Firefox'],
+    [/CriOS\/([\d.]+)/, 'Chrome'],
     [/Firefox\/([\d.]+)/, 'Firefox'],
     [/Chrome\/([\d.]+)/, 'Chrome'],
     [/Version\/([\d.]+).*Safari/, 'Safari'],
