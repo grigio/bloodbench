@@ -1,0 +1,10 @@
+/// BloodBench engine: freestanding wasm32 kernels written in Blood.
+Package {
+    name: "bloodbench"
+    version: "1.0.0"
+    src: "src"
+    entry: "bloodbench.bench.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bb_*"] }
+}

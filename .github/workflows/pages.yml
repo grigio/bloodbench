@@ -1,0 +1,80 @@
+name: Build and deploy BloodBench
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site and version shelf
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (full history and tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Blood
+        run: |
+          set -euo pipefail
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install Clang and wasm-ld
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          ld="$(command -v wasm-ld || true)"
+          if [ -z "$ld" ]; then
+            ld="$(find /usr/lib /usr/bin -maxdepth 4 -name 'wasm-ld*' -type f 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          test -n "$ld"
+          echo "Using linker: $ld"
+          sudo ln -sf "$ld" /usr/local/bin/wasm-ld
+          clang --version | head -n 1
+          /usr/local/bin/wasm-ld --version
+
+      - name: Build current tree and every v* tag
+        run: node scripts/build.mjs
+
+      - name: Smoke test engine and scoring
+        run: node tests/smoke.mjs
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

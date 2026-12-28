@@ -1,0 +1,16 @@
+{
+  "name": "bloodbench",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser benchmark with a Blood-compiled WebAssembly engine, versioned by git tag.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs",
+    "test": "node scripts/build.mjs && node tests/smoke.mjs",
+    "test:engine": "node tests/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,7 @@
+dist/
+.dist-tmp-*/
+web/bloodbench.wasm
+web/version.json
+node_modules/
+*.log
+.DS_Store
