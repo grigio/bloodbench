@@ -39,4 +39,4 @@ node tests/smoke.mjs                # engine, scoring and bundle tests
 node scripts/build.mjs && node tests/smoke.mjs   # same as npm test
 ```
 
-`scripts/build.mjs` finds `blood` on `PATH`, then `~/.blood/bin/blood`, or uses `BLOOD_BIN`, and requires Blood 0.0.25 or newer. `dist/index.html` works directly from disk without a server.
+`scripts/build.mjs` finds `blood` on `PATH`, then `~/.blood/bin/blood`, or uses `BLOOD_BIN`, and requires Blood 0.0.26 or newer. `dist/index.html` works directly from disk without a server.

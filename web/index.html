@@ -140,7 +140,7 @@
 node scripts/serve.mjs      # optional: serve dist/ at http://localhost:4173
 open dist/index.html        # or open the file directly, no server needed
 
-git tag v1.1.0              # optional: freeze a tagged snapshot, then rebuild
+git tag v1.1.1              # optional: freeze a tagged snapshot, then rebuild
 node scripts/build.mjs</code></pre>
         <p>Each tagged snapshot gets its own <code>version.json</code>, <code>bloodbench.wasm</code>, UI and embedded bundle. Bump <code>PROTOCOL_VERSION</code> in <code>web/js/protocol.js</code> whenever fixtures, references or weights change.</p>
       </div>

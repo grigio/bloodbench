@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.25
+          sh install.sh --version 0.0.26
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Install Clang and wasm-ld

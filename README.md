@@ -47,7 +47,7 @@ The root build is always labeled `current`, so you get a runnable, comparable bu
 
 Requirements:
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.25 or newer on `PATH`, with `clang` and `wasm-ld` available. `scripts/build.mjs` also checks `~/.blood/bin/blood` as a fallback, honors `BLOOD_BIN` and enforces the minimum Blood version.
+- [Blood](https://github.com/anomalyco/blood) 0.0.26 or newer on `PATH`, with `clang` and `wasm-ld` available. `scripts/build.mjs` also checks `~/.blood/bin/blood` as a fallback, honors `BLOOD_BIN` and enforces the minimum Blood version.
 - Node.js 20 or newer.
 
 ```sh
@@ -80,13 +80,13 @@ node tests/smoke.mjs --perf          # also print rough throughput numbers
    - `dist/versions.json`, the manifest consumed by the Versions view and embedded in each bundle,
    - `dist/.nojekyll` for GitHub Pages.
 3. Open `dist/index.html` directly or run `node scripts/serve.mjs` to verify.
-4. Optionally freeze a release snapshot: commit, `git tag v1.1.0`, then run `node scripts/build.mjs` again to publish the tagged copy. Push tags to trigger CI.
+4. Optionally freeze a release snapshot: commit, `git tag v1.1.1`, then run `node scripts/build.mjs` again to publish the tagged copy. Push tags to trigger CI.
 
 `current` is always first in the shelf and does not require a tag. When no tags exist, `latest` points at `current`; otherwise `latest` points at the newest tagged snapshot. Tagged snapshots are built from their own archived source, so changing the current tree never rewrites an old tag. Old snapshots that predate the offline bundle still run from `file://` because the generated bundle serves their `fetch()` calls from embedded data.
 
 ## CI and deployment
 
-`.github/workflows/pages.yml` installs pinned Blood 0.0.25 and Clang + `wasm-ld`, runs `node scripts/build.mjs`, runs the smoke tests, and deploys `dist/` to GitHub Pages on pushes to `main` and on `v*` tags. In the repository settings, set Pages source to "GitHub Actions". The workflow fetches full history and tags so every tagged version is rebuilt. Because tags are rebuilt with the current Blood toolchain, each run records `bloodVersion` and comparisons warn when the compiler differs.
+`.github/workflows/pages.yml` installs pinned Blood 0.0.26 and Clang + `wasm-ld`, runs `node scripts/build.mjs`, runs the smoke tests, and deploys `dist/` to GitHub Pages on pushes to `main` and on `v*` tags. In the repository settings, set Pages source to "GitHub Actions". The workflow fetches full history and tags so every tagged version is rebuilt. Because tags are rebuilt with the current Blood toolchain, each run records `bloodVersion` and comparisons warn when the compiler differs.
 
 In each version's `version.json`, `siteRoot` points back to the site root (`./` at the root, `../../` inside `versions/<tag>/`) so the Versions view and manifest links resolve from any depth.
 

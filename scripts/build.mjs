@@ -30,7 +30,7 @@ const WEB = path.join(ROOT, 'web');
 const TAG_RE = /^v[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const EXCLUDE_WEB = new Set(['version.json', 'bloodbench.wasm', 'bundle.js']);
 const ROOT_ONLY = process.argv.includes('--root-only');
-const MIN_BLOOD_VERSION = '0.0.25';
+const MIN_BLOOD_VERSION = '0.0.26';
 
 function log(msg) {
   process.stdout.write(`${msg}\n`);

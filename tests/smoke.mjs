@@ -374,7 +374,7 @@ await test('report card sanitizes imported colors and marks incomplete runs', ()
     timestamp: '2026-01-02T00:00:00.000Z',
     protocol: PROTOCOL_VERSION,
     results: { int: { value: TESTS[0].ref } },
-    version: { tag: 'current', bloodVersion: '0.0.25' },
+    version: { tag: 'current', bloodVersion: '0.0.26' },
     device: {},
     scoring: {
       protocol: PROTOCOL_VERSION,
