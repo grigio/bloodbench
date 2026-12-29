@@ -34,8 +34,10 @@ jobs:
       - name: Install Blood
         run: |
           set -euo pipefail
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.26
+          installer="$(mktemp)"
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o "$installer"
+          sh "$installer" --version 0.0.26
+          rm -f "$installer"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Install Clang and wasm-ld
@@ -69,7 +71,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
     environment:
